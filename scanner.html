@@ -59,6 +59,12 @@
   var volver = params.get('volver') || '';
   document.getElementById('btnCancelar').href = volver || '#';
 
+  window.onerror = function (msg, url, line) {
+    var m = document.getElementById('diag');
+    if (m) m.textContent = 'ERROR JS: ' + msg + ' (línea ' + line + ')';
+    return true;
+  };
+
   var stream = null, detector = null, loop = null, valorDetectado = null, intentos = 0, errores = 0;
 
   function diag(t) { document.getElementById('diag').textContent = t; }
@@ -125,15 +131,21 @@
       stream = s;
       var v = document.getElementById('video');
       v.srcObject = s;
-      v.onloadedmetadata = function () {
+      v.play().catch(function (e) { diag('No se pudo iniciar el video: ' + e.message); });
+
+      var avisarListo = function () {
         var track = s.getVideoTracks()[0];
-        var settings = track.getSettings ? track.getSettings() : {};
+        var settings = (track && track.getSettings) ? track.getSettings() : {};
+        textoFormatos = textoFormatos.split(' · Resolución')[0]; // evita duplicar si dispara más de un evento
         textoFormatos += ' · Resolución: ' + (settings.width || '?') + 'x' + (settings.height || '?');
-        diag(textoFormatos + ' · intentos: 0');
+        diag(textoFormatos + ' · intentos: ' + intentos);
       };
+      v.addEventListener('loadedmetadata', avisarListo);
+      v.addEventListener('loadeddata', avisarListo);
+      v.addEventListener('canplay', avisarListo);
+
       loop = setInterval(function () {
         if (valorDetectado) return;
-        if (v.readyState < 2) return; // el video todavía no tiene un frame listo
         intentos++;
         detector.detect(v).then(function (codigos) {
           diag(textoFormatos + ' · intentos: ' + intentos + (errores ? ' · errores: ' + errores : ''));
