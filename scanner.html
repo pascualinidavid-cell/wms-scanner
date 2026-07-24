@@ -53,6 +53,8 @@
 </div>
 
 <script>
+  // La app te trae hasta acá con ?volver=<URL codificada a la que hay que regresar>
+  // Al terminar de escanear, se vuelve a esa URL agregando &barcode=<lo leído>
   var params = new URLSearchParams(window.location.search);
   var volver = params.get('volver') || '';
   document.getElementById('btnCancelar').href = volver || '#';
@@ -92,17 +94,19 @@
     }
 
     var formatosPedidos = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'];
+    var textoFormatos = '';
 
     var armar = function (formatos) {
       detector = new BarcodeDetector({ formats: formatos });
-      diag('Formatos activos: ' + formatos.join(', '));
+      textoFormatos = 'Formatos: ' + formatos.join(', ');
+      diag(textoFormatos);
       abrirCamara();
     };
 
     if (BarcodeDetector.getSupportedFormats) {
       BarcodeDetector.getSupportedFormats().then(function (soportados) {
         var usar = formatosPedidos.filter(function (f) { return soportados.indexOf(f) > -1; });
-        if (usar.length === 0) usar = soportados;
+        if (usar.length === 0) usar = soportados; // por si ninguno de los pedidos coincide, usamos todos los que haya
         armar(usar);
       }).catch(function () { armar(formatosPedidos); });
     } else {
@@ -111,16 +115,28 @@
   }
 
   function abrirCamara() {
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }).then(function (s) {
+    navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: 'environment',
+        width: { ideal: 1920 },
+        height: { ideal: 1080 }
+      }
+    }).then(function (s) {
       stream = s;
       var v = document.getElementById('video');
       v.srcObject = s;
+      v.onloadedmetadata = function () {
+        var track = s.getVideoTracks()[0];
+        var settings = track.getSettings ? track.getSettings() : {};
+        textoFormatos += ' · Resolución: ' + (settings.width || '?') + 'x' + (settings.height || '?');
+        diag(textoFormatos + ' · intentos: 0');
+      };
       loop = setInterval(function () {
         if (valorDetectado) return;
-        if (v.readyState < 2) return;
+        if (v.readyState < 2) return; // el video todavía no tiene un frame listo
         intentos++;
         detector.detect(v).then(function (codigos) {
-          diag('Buscando... intentos: ' + intentos + (errores ? ' · errores: ' + errores : ''));
+          diag(textoFormatos + ' · intentos: ' + intentos + (errores ? ' · errores: ' + errores : ''));
           if (codigos.length > 0 && !valorDetectado) {
             valorDetectado = codigos[0].rawValue;
             detenerCamara();
@@ -137,7 +153,7 @@
           }
         }).catch(function (e) {
           errores++;
-          diag('Buscando... intentos: ' + intentos + ' · errores: ' + errores + ' · ' + (e && e.message ? e.message : e));
+          diag(textoFormatos + ' · intentos: ' + intentos + ' · errores: ' + errores + ' · ' + (e && e.message ? e.message : e));
         });
       }, 350);
     }).catch(function (e) {
