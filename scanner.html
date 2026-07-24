@@ -66,6 +66,7 @@
   };
 
   var stream = null, detector = null, loop = null, valorDetectado = null, intentos = 0, errores = 0;
+  var textoFormatos = '';
 
   function diag(t) { document.getElementById('diag').textContent = t; }
 
@@ -100,7 +101,6 @@
     }
 
     var formatosPedidos = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'];
-    var textoFormatos = '';
 
     var armar = function (formatos) {
       detector = new BarcodeDetector({ formats: formatos });
