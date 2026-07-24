@@ -100,7 +100,7 @@
       return;
     }
 
-    var formatosPedidos = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'];
+    var formatosPedidos = ['itf', 'ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'code_93', 'codabar', 'data_matrix', 'qr_code'];
 
     var armar = function (formatos) {
       detector = new BarcodeDetector({ formats: formatos });
@@ -151,12 +151,13 @@
           diag(textoFormatos + ' · intentos: ' + intentos + (errores ? ' · errores: ' + errores : ''));
           if (codigos.length > 0 && !valorDetectado) {
             valorDetectado = codigos[0].rawValue;
+            var formatoLeido = codigos[0].format || '';
             detenerCamara();
             document.getElementById('video').style.display = 'none';
             var m = document.getElementById('msgResultado');
             m.className = 'msg ok';
             m.style.display = 'block';
-            m.textContent = 'Código detectado:';
+            m.textContent = 'Código detectado' + (formatoLeido ? ' (' + formatoLeido + ')' : '') + ':';
             var c = document.getElementById('valorLeido');
             c.style.display = 'block';
             c.textContent = valorDetectado;
