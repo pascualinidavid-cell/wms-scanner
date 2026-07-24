@@ -43,6 +43,7 @@
 
   <div id="msgSinSoporte" class="msg err"></div>
   <video id="video" playsinline autoplay muted></video>
+  <p id="diag" style="font-size:12px;color:#9ca3af;text-align:center;margin:6px 0"></p>
   <div id="msgResultado" class="msg"></div>
   <code id="valorLeido" style="display:none"></code>
 
@@ -52,13 +53,13 @@
 </div>
 
 <script>
-  // La app te trae hasta acá con ?volver=<URL codificada a la que hay que regresar>
-  // Al terminar de escanear, se vuelve a esa URL agregando &barcode=<lo leído>
   var params = new URLSearchParams(window.location.search);
   var volver = params.get('volver') || '';
   document.getElementById('btnCancelar').href = volver || '#';
 
-  var stream = null, detector = null, loop = null, valorDetectado = null;
+  var stream = null, detector = null, loop = null, valorDetectado = null, intentos = 0, errores = 0;
+
+  function diag(t) { document.getElementById('diag').textContent = t; }
 
   function mostrarError(t) {
     var m = document.getElementById('msgSinSoporte');
@@ -75,6 +76,7 @@
 
   function reintentar() {
     valorDetectado = null;
+    intentos = 0; errores = 0;
     document.getElementById('valorLeido').style.display = 'none';
     document.getElementById('msgResultado').style.display = 'none';
     document.getElementById('btnVolver').style.display = 'none';
@@ -88,15 +90,37 @@
       mostrarError('Este navegador no soporta el escaneo automático. Probá actualizando Chrome, o cargá el código a mano en la app.');
       return;
     }
-    detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'] });
 
+    var formatosPedidos = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'];
+
+    var armar = function (formatos) {
+      detector = new BarcodeDetector({ formats: formatos });
+      diag('Formatos activos: ' + formatos.join(', '));
+      abrirCamara();
+    };
+
+    if (BarcodeDetector.getSupportedFormats) {
+      BarcodeDetector.getSupportedFormats().then(function (soportados) {
+        var usar = formatosPedidos.filter(function (f) { return soportados.indexOf(f) > -1; });
+        if (usar.length === 0) usar = soportados;
+        armar(usar);
+      }).catch(function () { armar(formatosPedidos); });
+    } else {
+      armar(formatosPedidos);
+    }
+  }
+
+  function abrirCamara() {
     navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }).then(function (s) {
       stream = s;
       var v = document.getElementById('video');
       v.srcObject = s;
       loop = setInterval(function () {
         if (valorDetectado) return;
+        if (v.readyState < 2) return;
+        intentos++;
         detector.detect(v).then(function (codigos) {
+          diag('Buscando... intentos: ' + intentos + (errores ? ' · errores: ' + errores : ''));
           if (codigos.length > 0 && !valorDetectado) {
             valorDetectado = codigos[0].rawValue;
             detenerCamara();
@@ -111,7 +135,10 @@
             document.getElementById('btnVolver').style.display = 'block';
             document.getElementById('btnReintentar').style.display = 'block';
           }
-        }).catch(function () {});
+        }).catch(function (e) {
+          errores++;
+          diag('Buscando... intentos: ' + intentos + ' · errores: ' + errores + ' · ' + (e && e.message ? e.message : e));
+        });
       }, 350);
     }).catch(function (e) {
       mostrarError('No se pudo abrir la cámara: ' + e.message + '. Revisá que le hayas dado permiso de cámara a esta página en el navegador.');
