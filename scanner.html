@@ -1,1565 +1,186 @@
-/*******************************************************
- *  WMS CÁMARA DE CONGELADOS — Menú del QR
- *  Pegar todo esto en Extensiones > Apps Script
- *******************************************************/
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Escanear código de barras</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; padding: 16px;
+    font-family: -apple-system, Roboto, Arial, sans-serif;
+    background: #f4f5f7; color: #1f2a24;
+  }
+  .wrap { max-width: 520px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  p.sub { font-size: 14px; color: #6b7280; margin: 0 0 18px; }
+  video {
+    width: 100%; border-radius: 12px; background: #000;
+    display: block; margin-bottom: 12px;
+  }
+  .msg {
+    padding: 14px; border-radius: 12px; font-size: 15px; font-weight: 700;
+    margin: 0 0 14px; display: none;
+  }
+  .msg.err { background: #fef2f2; color: #b91c1c; }
+  .msg.ok { background: #ecfdf5; color: #065f46; }
+  .btn {
+    display: block; width: 100%; padding: 18px; margin: 0 0 12px;
+    border-radius: 14px; text-decoration: none; font-size: 17px; font-weight: 700;
+    border: 0; text-align: center; background: #1f2a24; color: #fff;
+  }
+  .btn.secundario { background: #fff; color: #1f2a24; border: 2px solid #1f2a24; }
+  code {
+    display: block; background: #fff; border-radius: 10px; padding: 12px;
+    font-size: 20px; text-align: center; margin: 0 0 14px; word-break: break-all;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Escanear código de barras</h1>
+  <p class="sub">Apuntá la cámara al código de barras de la caja.</p>
 
-// Link del formulario (con la columna precargada)
-var FORM_URL = 'https://docs.google.com/forms/d/e/1FAIpQLSc4Xmijcb19IcELisAcUkfe9m2BmIKriA1zESTmEcgmWUUX0A/viewform?usp=pp_url&entry.753708260=';
+  <div id="msgSinSoporte" class="msg err"></div>
+  <video id="video" playsinline autoplay muted></video>
+  <p id="diag" style="font-size:12px;color:#9ca3af;text-align:center;margin:6px 0"></p>
+  <div id="msgResultado" class="msg"></div>
+  <code id="valorLeido" style="display:none"></code>
 
-var HOJA_UBIC = 'Ubicaciones';
-var HOJA_MOV  = 'Movimientos';
-var HOJA_PROD = 'Productos';
-var HOJA_RESP = 'Respuestas de formulario 1';
-var COL_UXB = 6; // Columna F de Productos = "UxB" (unidades por bulto)
+  <button class="btn" id="btnVolver" style="display:none" onclick="volverConCodigo()">Usar este código</button>
+  <button class="btn secundario" id="btnReintentar" style="display:none" onclick="reintentar()">Escanear de nuevo</button>
+  <a class="btn secundario" id="btnCancelar" href="#">Cancelar y volver</a>
+</div>
 
-function doGet(e) {
-  var col = (e && e.parameter && e.parameter.col) ? String(e.parameter.col).toUpperCase().trim() : '';
-  var nivel = (e && e.parameter && e.parameter.nivel) ? String(e.parameter.nivel).trim() : '';
-  var vista = (e && e.parameter && e.parameter.vista) ? String(e.parameter.vista) : 'menu';
+<script>
+  // La app te trae hasta acá con ?volver=<URL codificada a la que hay que regresar>
+  // Al terminar de escanear, se vuelve a esa URL agregando &barcode=<lo leído>
+  var params = new URLSearchParams(window.location.search);
+  var volver = params.get('volver') || '';
+  document.getElementById('btnCancelar').href = volver || '#';
 
-  var base = urlBase();
+  window.onerror = function (msg, url, line) {
+    var m = document.getElementById('diag');
+    if (m) m.textContent = 'ERROR JS: ' + msg + ' (línea ' + line + ')';
+    return true;
+  };
 
-  var q = (e && e.parameter && e.parameter.q) ? String(e.parameter.q) : '';
+  var stream = null, detector = null, loop = null, valorDetectado = null, intentos = 0, errores = 0;
+  var textoFormatos = '';
 
-  var html;
-  if (vista === 'mapa') {
-    html = paginaMapa(base);
-  } else if (vista === 'ajuste') {
-    html = paginaAjusteElegir(col, base);
-  } else if (vista === 'ajuste2') {
-    html = paginaAjusteConfirmar(e.parameter, base);
-  } else if (vista === 'ingreso') {
-    html = paginaIngreso(col, base);
-  } else if (vista === 'egreso') {
-    html = paginaEgresoElegir(col, base);
-  } else if (vista === 'egreso2') {
-    html = paginaEgresoConfirmar(e.parameter, base);
-  } else if (vista === 'mover') {
-    html = paginaMoverElegir(col, base);
-  } else if (vista === 'mover2') {
-    html = paginaMoverDestino(e.parameter, base);
-  } else if (vista === 'rapido') {
-    html = paginaEgresoRapido(col, base);
-  } else if (vista === 'masivo') {
-    html = paginaCargaMasiva(col, base);
-  } else if (vista === 'foto') {
-    html = paginaFotoConsolidado(col, base);
-  } else if (vista === 'buscar') {
-    html = paginaBuscar(q, col, base);
-  } else if (!col) {
-    html = paginaElegirColumna(base);
-  } else if (vista === 'ver') {
-    html = paginaVerColumna(col, nivel, base);
-  } else {
-    html = paginaMenu(col, base);
+  function diag(t) { document.getElementById('diag').textContent = t; }
+
+  function mostrarError(t) {
+    var m = document.getElementById('msgSinSoporte');
+    m.style.display = 'block';
+    m.textContent = t;
   }
 
-  return HtmlService.createHtmlOutput(html)
-    .setTitle('WMS Congelados')
-    .addMetaTag('viewport', 'width=device-width, initial-scale=1')
-    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
-}
-
-/* ---------- URL absoluta del web app (evita pantallas en blanco) ---------- */
-function urlBase() {
-  try {
-    var u = ScriptApp.getService().getUrl();
-    return u ? u : '';
-  } catch (err) {
-    return '';
-  }
-}
-
-/* ---------- Estilos comunes ---------- */
-function estilos() {
-  return '<style>' +
-    '*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}' +
-    'body{margin:0;padding:16px;font-family:-apple-system,Roboto,Arial,sans-serif;background:#f4f5f7;color:#1f2a24}' +
-    '.wrap{max-width:520px;margin:0 auto}' +
-    '.tit{font-size:15px;color:#6b7280;text-transform:uppercase;letter-spacing:2px;margin:0 0 2px}' +
-    '.col{font-size:44px;font-weight:800;margin:0 0 4px;line-height:1}' +
-    '.sub{font-size:14px;color:#6b7280;margin:0 0 18px}' +
-    '.btn{display:block;width:100%;padding:22px 18px;margin:0 0 14px;border-radius:16px;' +
-      'text-decoration:none;font-size:20px;font-weight:700;border:0;text-align:left}' +
-    '.b1{background:#1f2a24;color:#fff}' +
-    '.b2{background:#fff;color:#1f2a24;border:2px solid #1f2a24}' +
-    '.btn small{display:block;font-size:13px;font-weight:400;opacity:.75;margin-top:4px}' +
-    '.chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}' +
-    '.chip{padding:12px 18px;border-radius:999px;background:#fff;border:2px solid #d1d5db;' +
-      'color:#374151;text-decoration:none;font-size:16px;font-weight:600}' +
-    '.chip.on{background:#1f2a24;color:#fff;border-color:#1f2a24}' +
-    '.card{background:#fff;border-radius:14px;padding:14px;margin:0 0 10px;border-left:6px solid #d1d5db}' +
-    '.card.ocu{border-left-color:#0369a1}' +
-    '.card.div{border-left-color:#b45309}' +
-    '.card.lib{opacity:.6}' +
-    '.cod{font-size:22px;font-weight:800;font-family:monospace;margin:0}' +
-    '.est{float:right;font-size:13px;font-weight:700;color:#6b7280;padding-top:6px}' +
-    '.prod{margin:10px 0 0;padding:10px;background:#f9fafb;border-radius:10px;font-size:15px}' +
-    '.prod b{display:block;font-size:16px}' +
-    '.meta{font-size:13px;color:#6b7280;margin-top:3px}' +
-    '.venc{color:#b91c1c;font-weight:700}' +
-    '.vacio{color:#9ca3af;font-size:14px;margin:8px 0 0}' +
-    '.volver{display:inline-block;margin:6px 0 16px;color:#374151;font-size:16px;text-decoration:none}' +
-    '.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}' +
-    '.busq{display:flex;gap:8px;margin:0 0 18px}' +
-    '.busq input{flex:1;padding:16px;font-size:18px;border:2px solid #d1d5db;border-radius:12px;min-width:0}' +
-    '.busq button{padding:16px 20px;font-size:18px;font-weight:700;background:#1f2a24;color:#fff;border:0;border-radius:12px}' +
-    '.pnom{font-size:19px;font-weight:800;margin:18px 0 2px}' +
-    '.pcod{font-family:monospace;font-size:14px;color:#6b7280;margin:0 0 8px}' +
-    '.fila{display:flex;align-items:center;gap:12px;background:#fff;border-radius:12px;padding:14px;margin:0 0 8px;border-left:6px solid #d1d5db}' +
-    '.fila.urg{border-left-color:#b91c1c;background:#fef2f2}' +
-    '.fila.pri{border-left-color:#059669}' +
-    '.fu{font-family:monospace;font-size:21px;font-weight:800;min-width:92px}' +
-    '.fd{flex:1;font-size:14px;color:#374151}' +
-    '.fb{font-size:20px;font-weight:800;white-space:nowrap}' +
-    '.tag{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:#059669;color:#fff;margin-left:6px}' +
-    '.tag.r{background:#b91c1c}' +
-    '.tot{background:#1f2a24;color:#fff;border-radius:12px;padding:12px 14px;font-size:15px;margin:0 0 4px}' +
-    '.sel{width:100%;padding:15px;font-size:17px;border:2px solid #d1d5db;border-radius:12px;background:#fff;margin:0 0 14px}' +
-    '.lbl{display:block;font-size:13px;font-weight:700;color:#4b5563;margin:0 0 5px;text-transform:uppercase;letter-spacing:1px}' +
-    '.go{width:100%;padding:20px;font-size:20px;font-weight:800;background:#1f2a24;color:#fff;border:0;border-radius:14px;margin-top:6px}' +
-    '.orig{background:#fff;border-radius:12px;padding:14px;margin:0 0 18px;border-left:6px solid #1f2a24}' +
-    '.err{background:#fef2f2;color:#b91c1c;border-radius:12px;padding:14px;font-size:15px;font-weight:600;margin:0 0 14px}' +
-    '.ok{background:#ecfdf5;color:#065f46;border-radius:12px;padding:18px;font-size:17px;font-weight:700;margin:0 0 16px;text-align:center}' +
-    '.flecha{text-align:center;font-size:26px;color:#6b7280;margin:2px 0 10px}' +
-    '.grp{font-size:12px;font-weight:800;color:#9ca3af;text-transform:uppercase;letter-spacing:2px;margin:4px 0 8px}' +
-    '.mapa{display:flex;gap:6px;align-items:stretch;margin:0 0 6px}' +
-    '.rack{flex:1;display:flex;flex-direction:column;gap:3px;min-width:0}' +
-    '.mrow{flex:1;display:flex;align-items:stretch;gap:2px;min-height:34px}' +
-    '.mcol{width:20px;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:800;' +
-      'text-decoration:none;color:#1f2a24;background:#e5e7eb;border-radius:5px}' +
-    '.mcel{flex:1;display:flex;align-items:center;justify-content:center;border-radius:5px;' +
-      'font-size:9px;font-weight:700;font-family:monospace;min-width:0}' +
-    '.msep{border-right:2px solid #cbd5e1}' +
-    '.pas{width:30px;background:#f3f4f6;border-radius:6px;display:flex;flex-direction:column;' +
-      'align-items:center;justify-content:space-between;padding:6px 0;font-size:9px;font-weight:800;color:#9ca3af}' +
-    '.pas span{writing-mode:vertical-rl;letter-spacing:2px}' +
-    '.c0{background:#f3f4f6;color:#9ca3af}' +
-    '.c1{background:#0369a1;color:#fff}' +
-    '.c2{background:#b45309;color:#fff}' +
-    '.hint{text-align:center;font-size:12px;color:#9ca3af;letter-spacing:3px;margin:10px 0}' +
-    '.leg{display:flex;flex-wrap:wrap;gap:12px;margin:0 0 16px;font-size:12px;color:#4b5563}' +
-    '.leg i{display:inline-block;width:13px;height:13px;border-radius:4px;margin-right:5px;vertical-align:-2px}' +
-    '.res{display:flex;gap:8px;margin:0 0 16px}' +
-    '.res div{flex:1;background:#fff;border-radius:12px;padding:12px 8px;text-align:center}' +
-    '.res b{display:block;font-size:24px}' +
-    '.res span{font-size:11px;color:#6b7280}' +
-    '.dif{background:#fffbeb;color:#92400e;border-radius:12px;padding:12px;font-size:15px;font-weight:700;margin:0 0 14px}' +
-    '.gcell{background:#fff;border:2px solid #d1d5db;border-radius:12px;padding:18px 0;text-align:center;' +
-      'font-size:22px;font-weight:800;text-decoration:none;color:#1f2a24}' +
-    '</style>';
-}
-
-/* ---------- Página: elegir columna (si el QR no trae ?col=) ---------- */
-function paginaElegirColumna(base) {
-  var letras = 'ABCDEFGHIJKLMNOPQR'.split('');
-  var celdas = '';
-  for (var i = 0; i < letras.length; i++) {
-    celdas += '<a class="gcell" target="_top" href="' + base + '?col=' + letras[i] + '">' + letras[i] + '</a>';
-  }
-  return '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-    '<p class="tit">Cámara de congelados</p>' +
-    '<p class="col" style="font-size:28px">Elegí la columna</p>' +
-    '<div class="grid">' + celdas + '</div>' +
-    '<a class="btn b2" style="margin-top:16px" target="_top" href="' + base + '?vista=mapa">' +
-      '&#128506; Mapa de la c&aacute;mara<small>Ver todas las posiciones</small></a>' +
-    '</div></body></html>';
-}
-
-/* ---------- Página: menú con 2 botones ---------- */
-function paginaMenu(col, base) {
-  var lado = (col <= 'K') ? 'Lado izquierdo' : 'Lado derecho';
-  var ayuda = (col <= 'K') ? 'Posiciones F (frente) y R (fondo)' : 'Posiciones 1 y 2';
-
-  return '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-    '<p class="tit">Cámara de congelados</p>' +
-    '<p class="col">COLUMNA ' + col + '</p>' +
-    '<p class="sub">' + lado + ' &middot; ' + ayuda + '</p>' +
-    '<p class="grp">Cargar</p>' +
-    '<a class="btn b1" target="_top" href="' + base + '?vista=ingreso&col=' + col + '">' +
-      '&#11015; Ingreso<small>Entr&oacute; mercader&iacute;a a la c&aacute;mara</small></a>' +
-    '<a class="btn b1" target="_top" href="' + base + '?vista=egreso&col=' + col + '">' +
-      '&#11014; Egreso<small>Sali&oacute; mercader&iacute;a de la c&aacute;mara</small></a>' +
-    '<a class="btn b2" target="_top" href="' + base + '?vista=rapido&col=' + col + '">' +
-      '&#9889; Egreso r&aacute;pido<small>Descuenta por c&oacute;digo, sin elegir posici&oacute;n (FEFO autom&aacute;tico)</small></a>' +
-    '<a class="btn b2" target="_top" href="' + base + '?vista=masivo&col=' + col + '">' +
-      '&#128203; Cargar consolidado<small>Peg&aacute; varios productos de una vez (del control del d&iacute;a)</small></a>' +
-    '<a class="btn b2" target="_top" href="' + base + '?vista=foto&col=' + col + '">' +
-      '&#128247; Subir consolidado<small>Foto, PDF o texto de SIGMA — descont&aacute; directo desde el celu</small></a>' +
-    '<a class="btn b2" target="_top" href="' + base + '?col=' + col + '&vista=ver">' +
-      '&#128269; Ver qué hay<small>Consultar el contenido de esta columna</small></a>' +
-    '<a class="btn b2" target="_top" href="' + base + '?vista=mover&col=' + col + '">' +
-      '&#128257; Mover producto<small>Pasar mercader&iacute;a a otra posici&oacute;n</small></a>' +
-    '<a class="btn b2" target="_top" href="' + base + '?vista=ajuste&col=' + col + '">' +
-      '&#9878; Ajuste<small>Corregir el stock seg&uacute;n el conteo real</small></a>' +
-    '<p class="grp">Consultar</p>' +
-    '<a class="btn b2" target="_top" href="' + base + '?vista=mapa">' +
-      '&#128506; Mapa de la c&aacute;mara<small>Ver todas las posiciones de un vistazo</small></a>' +
-    '<a class="btn b2" target="_top" href="' + base + '?vista=buscar&col=' + col + '">' +
-      '&#128270; Buscar producto<small>Ver d&oacute;nde est&aacute; y qu&eacute; vence primero</small></a>' +
-    '<a class="volver" target="_top" href="' + base + '?">&#8592; Elegir otra columna</a>' +
-    '<p style="margin-top:20px"><a style="color:#9ca3af;font-size:12px" target="_blank" href="' + FORM_URL + col + '">Usar el formulario de Google (respaldo)</a></p>' +
-    '</div></body></html>';
-}
-
-/* ---------- Página: ver contenido de la columna ---------- */
-function paginaVerColumna(col, nivelFiltro, base) {
-  var datos = leerColumna(col, nivelFiltro);
-
-  var chips = '<a class="chip' + (nivelFiltro ? '' : ' on') + '" target="_top" href="' + base + '?col=' + col + '&vista=ver">Todas</a>';
-  for (var n = 1; n <= 3; n++) {
-    var activo = (String(nivelFiltro) === String(n)) ? ' on' : '';
-    chips += '<a class="chip' + activo + '" target="_top" href="' + base + '?col=' + col + '&vista=ver&nivel=' + n + '">Fila ' + n + '</a>';
+  function volverConCodigo() {
+    if (!volver) { alert('Falta la URL de retorno (parámetro "volver").'); return; }
+    if (!valorDetectado) return;
+    var sep = volver.indexOf('?') > -1 ? '&' : '?';
+    window.location.href = volver + sep + 'barcode=' + encodeURIComponent(valorDetectado);
   }
 
-  var cuerpo = '';
-  if (datos.length === 0) {
-    cuerpo = '<p class="vacio">No se encontraron posiciones para esta columna.</p>';
-  } else {
-    for (var i = 0; i < datos.length; i++) {
-      var u = datos[i];
-      var clase = 'lib', etiqueta = 'Libre';
-      if (u.productos.length === 1) { clase = 'ocu'; etiqueta = 'Ocupado'; }
-      else if (u.productos.length > 1) { clase = 'div'; etiqueta = u.productos.length + ' productos'; }
-
-      var det = '';
-      if (u.productos.length === 0) {
-        det = '<p class="vacio">Posición vacía</p>';
-      } else {
-        for (var p = 0; p < u.productos.length; p++) {
-          var it = u.productos[p];
-          var meta = formatoCantidad(it.bultos, uxbDe(it.sku));
-          if (it.lote) meta += ' &middot; lote ' + it.lote;
-          var vtxt = '';
-          if (it.venc) {
-            var claseV = (it.dias !== null && it.dias <= 7) ? ' class="venc"' : '';
-            vtxt = '<div class="meta"' + claseV + '>Vence ' + it.venc +
-                   (it.dias !== null ? ' (' + it.dias + ' días)' : '') + '</div>';
-          }
-          det += '<div class="prod"><b>' + escapar(it.sku) + '</b>' +
-                 '<div class="meta">' + meta + '</div>' + vtxt + '</div>';
-        }
-      }
-
-      cuerpo += '<div class="card ' + clase + '">' +
-        '<span class="est">' + etiqueta + '</span>' +
-        '<p class="cod">' + u.codigo + '</p>' + det + '</div>';
-    }
+  function reintentar() {
+    valorDetectado = null;
+    intentos = 0; errores = 0;
+    document.getElementById('valorLeido').style.display = 'none';
+    document.getElementById('msgResultado').style.display = 'none';
+    document.getElementById('btnVolver').style.display = 'none';
+    document.getElementById('btnReintentar').style.display = 'none';
+    document.getElementById('video').style.display = 'block';
+    iniciar();
   }
 
-  return '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-    '<a class="volver" target="_top" href="' + base + '?col=' + col + '">&#8592; Volver</a>' +
-    '<p class="col" style="font-size:32px">Columna ' + col + '</p>' +
-    '<div class="chips">' + chips + '</div>' +
-    cuerpo +
-    '</div></body></html>';
-}
-
-/* ---------- Página: MAPA de la cámara ---------- */
-function paginaMapa(base) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var hu = ss.getSheetByName(HOJA_UBIC);
-  if (!hu || hu.getLastRow() < 2) {
-    return '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-      '<p class="vacio">No se encontraron ubicaciones.</p></div></body></html>';
-  }
-
-  var v = hu.getRange(2, 1, hu.getLastRow() - 1, 10).getValues();
-  var pos = {};                       // pos["A"]["1F"] = {np, bul}
-  var libres = 0, ocup = 0, divi = 0, bultos = 0;
-
-  for (var i = 0; i < v.length; i++) {
-    var cod = String(v[i][0] || '').trim();
-    if (!cod) continue;
-    var c   = String(v[i][2] || '').toUpperCase().trim();
-    var niv = Number(v[i][3]) || 0;
-    var pp  = String(v[i][4] || '').trim();
-    var np  = Number(v[i][7]) || 0;
-    var bul = Number(v[i][8]) || 0;
-
-    if (np === 0) libres++; else if (np === 1) ocup++; else divi++;
-    bultos += bul;
-
-    if (!pos[c]) pos[c] = {};
-    pos[c][niv + pp] = { np: np, bul: bul, cod: cod };
-  }
-
-  // Fila 1 pegada al pasillo en los dos lados (igual que el plano impreso)
-  function fila(L, ordenFilas, sufijos, letraIzq) {
-    var celdas = '';
-    for (var k = 0; k < ordenFilas.length; k++) {
-      var f = ordenFilas[k];
-      for (var j = 0; j < sufijos.length; j++) {
-        var clave  = f + sufijos[j][0];   // como está guardado (ej: 1F  ó  11)
-        var rotulo = f + sufijos[j][1];   // como se muestra   (ej: 1F  ó  1-1)
-        var d = pos[L] ? pos[L][clave] : null;
-        var sep = (j === sufijos.length - 1 && k < ordenFilas.length - 1) ? ' msep' : '';
-        if (!d) {
-          celdas += '<div class="mcel' + sep + '" style="background:#e5e7eb;color:#cbd5e1">·</div>';
-        } else {
-          var cls = d.np === 0 ? 'c0' : (d.np === 1 ? 'c1' : 'c2');
-          celdas += '<div class="mcel ' + cls + sep + '" title="' + escapar(d.cod) + '">' + rotulo + '</div>';
-        }
-      }
-    }
-    var letra = '<a class="mcol" target="_top" href="' + base + '?col=' + L + '&vista=ver">' + L + '</a>';
-    return '<div class="mrow">' + (letraIzq ? letra + celdas : celdas + letra) + '</div>';
-  }
-
-  // Arriba = fondo, abajo = puerta
-  var izqLetras = ['K','J','I','H','G','F','E','D','C','B','A'];
-  var derLetras = ['L','M','N','O','P','Q','R'];
-
-  var izq = '';
-  for (var a = 0; a < izqLetras.length; a++) izq += fila(izqLetras[a], [3,2,1], [['R','R'],['F','F']], true);
-  var der = '';
-  for (var b = 0; b < derLetras.length; b++) der += fila(derLetras[b], [1,2,3], [['1','-1'],['2','-2']], false);
-
-  return '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-    '<a class="volver" target="_top" href="' + base + '?">&#8592; Volver</a>' +
-    '<p class="col" style="font-size:30px">Mapa de la c&aacute;mara</p>' +
-    '<div class="res">' +
-      '<div><b>' + libres + '</b><span>libres</span></div>' +
-      '<div><b>' + (ocup + divi) + '</b><span>ocupadas</span></div>' +
-      '<div><b>' + bultos + '</b><span>bultos</span></div>' +
-    '</div>' +
-    '<div class="leg">' +
-      '<span><i style="background:#f3f4f6"></i>Libre</span>' +
-      '<span><i style="background:#0369a1"></i>Ocupada</span>' +
-      '<span><i style="background:#b45309"></i>Dividida</span>' +
-    '</div>' +
-    '<p class="hint">&#9650; FONDO</p>' +
-    '<div class="mapa">' +
-      '<div class="rack">' + izq + '</div>' +
-      '<div class="pas"><span>FONDO</span><span>PUERTA</span></div>' +
-      '<div class="rack">' + der + '</div>' +
-    '</div>' +
-    '<p class="hint">&#9660; PUERTA</p>' +
-    '<p class="vacio" style="text-align:center">La FILA 1 es la que da al pasillo, en los dos lados.<br>' +
-    'Toc&aacute; la letra de una columna para ver el detalle.</p>' +
-    '</div></body></html>';
-}
-
-/* ---------- Página: AJUSTE paso 1 (elegir qué contar) ---------- */
-function paginaAjusteElegir(col, base) {
-  var datos = leerColumna(col, '');
-  var cuerpo = '';
-  var hay = false;
-
-  for (var i = 0; i < datos.length; i++) {
-    var u = datos[i];
-    for (var p = 0; p < u.productos.length; p++) {
-      hay = true;
-      var it = u.productos[p];
-      var q = '?vista=ajuste2' +
-              '&col=' + encodeURIComponent(col) +
-              '&o=' + encodeURIComponent(u.codigo) +
-              '&sku=' + encodeURIComponent(it.sku) +
-              '&lote=' + encodeURIComponent(it.lote) +
-              '&max=' + encodeURIComponent(it.bultos) +
-              '&venc=' + encodeURIComponent(it.venc);
-      cuerpo += '<a class="fila" style="text-decoration:none;color:inherit" target="_top" href="' + base + q + '">' +
-                  '<div class="fu">' + u.codigo + '</div>' +
-                  '<div class="fd"><b>' + escapar(it.sku) + '</b>' +
-                    (it.venc ? '<br>Vence ' + it.venc : '') + '</div>' +
-                  '<div class="fb">' + formatoCantidad(it.bultos, uxbDe(it.sku)) + '</div>' +
-                '</a>';
-    }
-  }
-  if (!hay) cuerpo = '<p class="vacio">La columna ' + col + ' no tiene mercader&iacute;a registrada. Si encontraste algo que el sistema no tiene, cargalo como <b>Ingreso</b>.</p>';
-
-  return '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-    '<a class="volver" target="_top" href="' + base + '?col=' + col + '">&#8592; Volver</a>' +
-    '<p class="col" style="font-size:30px">Ajuste</p>' +
-    '<p class="sub">Toc&aacute; qu&eacute; contaste en la columna ' + col + '</p>' +
-    cuerpo +
-    '</div></body></html>';
-}
-
-/* ---------- Página: AJUSTE paso 2 (cantidad real) ---------- */
-function paginaAjusteConfirmar(par, base) {
-  var col  = par.col  || '';
-  var orig = par.o    || '';
-  var sku  = par.sku  || '';
-  var lote = par.lote || '';
-  var max  = Number(par.max) || 0;
-  var venc = par.venc || '';
-  var esF1 = esFila1(orig);
-
-  return '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-    '<a class="volver" target="_top" href="' + base + '?vista=ajuste&col=' + col + '">&#8592; Volver</a>' +
-    '<p class="col" style="font-size:30px">Ajuste</p>' +
-    '<div class="orig"><div class="fu">' + escapar(orig) + '</div>' +
-      '<b>' + escapar(sku) + '</b>' +
-      '<div class="meta">El sistema dice que hay <b>' + formatoCantidad(max, uxbDe(sku)) + '</b>' +
-      (venc ? ' &middot; vence ' + escapar(venc) : '') + '</div></div>' +
-    '<div class="dif">Contá lo que hay <u>realmente</u>. Ese valor reemplaza al del sistema.</div>' +
-    '<form method="post" action="' + base + '" target="_top">' +
-      '<input type="hidden" name="accion" value="ajuste">' +
-      '<input type="hidden" name="col" value="' + escapar(col) + '">' +
-      '<input type="hidden" name="o" value="' + escapar(orig) + '">' +
-      '<input type="hidden" name="sku" value="' + escapar(sku) + '">' +
-      '<input type="hidden" name="lote" value="' + escapar(lote) + '">' +
-      '<input type="hidden" name="venc" value="' + escapar(venc) + '">' +
-      '<input type="hidden" name="max" value="' + max + '">' +
-      '<span class="lbl">Bultos cerrados contados</span>' +
-      '<input class="sel" type="number" name="cant" min="0" value="' + Math.floor(max) + '" required>' +
-      (esF1
-        ? '<span class="lbl">+ Unidades sueltas contadas</span>' +
-          '<input class="sel" type="number" name="sueltas" min="0" placeholder="0" value="0">'
-        : '<input type="hidden" name="sueltas" value="0">' +
-          '<p class="vacio" style="margin:-6px 0 14px">Esta posici&oacute;n es de reserva (fila ' + orig.match(/\d/) + '): solo se manejan bultos cerrados.</p>') +
-      '<span class="lbl">Operario</span>' +
-      opcionesOperarios() +
-      '<button class="go" type="submit">Confirmar ajuste</button>' +
-    '</form>' +
-    '</div></body></html>';
-}
-
-/* ---------- Página: INGRESO ---------- */
-function paginaIngreso(col, base) {
-  return '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-    '<a class="volver" target="_top" href="' + base + '?col=' + col + '">&#8592; Volver</a>' +
-    '<p class="col" style="font-size:30px">Ingreso</p>' +
-    '<p class="sub">Mercader&iacute;a que entra a la c&aacute;mara</p>' +
-    '<form method="post" action="' + base + '" target="_top">' +
-      '<input type="hidden" name="accion" value="ingreso">' +
-      '<input type="hidden" name="col" value="' + escapar(col) + '">' +
-      '<span class="lbl">Producto</span>' +
-      '<select class="sel" name="sku" required>' + opcionesProductos() + '</select>' +
-      '<span class="lbl">Posici&oacute;n</span>' +
-      '<select class="sel" name="d" required>' + opcionesUbicacionesAgrupadas(col) + '</select>' +
-      '<span class="lbl">Cantidad de bultos</span>' +
-      '<input class="sel" type="number" name="cant" min="1" placeholder="0" required>' +
-      '<span class="lbl">Vencimiento</span>' +
-      '<input class="sel" type="date" name="venc">' +
-      '<span class="lbl">Lote (opcional)</span>' +
-      '<input class="sel" type="text" name="lote" placeholder="Ej: L240625">' +
-      '<span class="lbl">Operario</span>' +
-      opcionesOperarios() +
-      '<button class="go" type="submit">Confirmar ingreso</button>' +
-    '</form>' +
-    '</div></body></html>';
-}
-
-/* ---------- Página: EGRESO paso 1 (elegir qué sale) ---------- */
-function paginaEgresoElegir(col, base) {
-  var datos = leerColumna(col, '');
-  var cuerpo = '';
-  var hay = false;
-
-  for (var i = 0; i < datos.length; i++) {
-    var u = datos[i];
-    for (var p = 0; p < u.productos.length; p++) {
-      hay = true;
-      var it = u.productos[p];
-      var q = '?vista=egreso2' +
-              '&col=' + encodeURIComponent(col) +
-              '&o=' + encodeURIComponent(u.codigo) +
-              '&sku=' + encodeURIComponent(it.sku) +
-              '&lote=' + encodeURIComponent(it.lote) +
-              '&max=' + encodeURIComponent(it.bultos) +
-              '&venc=' + encodeURIComponent(it.venc);
-      var urgente = (it.dias !== null && it.dias <= 7);
-      cuerpo += '<a class="fila' + (urgente ? ' urg' : '') + '" style="text-decoration:none;color:inherit" target="_top" href="' + base + q + '">' +
-                  '<div class="fu">' + u.codigo + '</div>' +
-                  '<div class="fd"><b>' + escapar(it.sku) + '</b>' +
-                    (it.venc ? '<br>Vence ' + it.venc : '') + '</div>' +
-                  '<div class="fb">' + formatoCantidad(it.bultos, uxbDe(it.sku)) + '</div>' +
-                '</a>';
-    }
-  }
-  if (!hay) cuerpo = '<p class="vacio">La columna ' + col + ' no tiene mercader&iacute;a.</p>';
-
-  return '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-    '<a class="volver" target="_top" href="' + base + '?col=' + col + '">&#8592; Volver</a>' +
-    '<p class="col" style="font-size:30px">Egreso</p>' +
-    '<p class="sub">Toc&aacute; qu&eacute; sale de la columna ' + col + '</p>' +
-    cuerpo +
-    '</div></body></html>';
-}
-
-/* ---------- Página: EGRESO paso 2 (cantidad) ---------- */
-function esFila1(codigoUbic) {
-  var p = partesUbic(codigoUbic);
-  return p ? (String(p.fila) === '1') : false;
-}
-
-function paginaEgresoConfirmar(par, base) {
-  var col  = par.col  || '';
-  var orig = par.o    || '';
-  var sku  = par.sku  || '';
-  var lote = par.lote || '';
-  var max  = Number(par.max) || 0;
-  var venc = par.venc || '';
-  var esF1 = esFila1(orig);
-
-  return '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-    '<a class="volver" target="_top" href="' + base + '?vista=egreso&col=' + col + '">&#8592; Volver</a>' +
-    '<p class="col" style="font-size:30px">Egreso</p>' +
-    '<div class="orig"><div class="fu">' + escapar(orig) + '</div>' +
-      '<b>' + escapar(sku) + '</b>' +
-      '<div class="meta">' + formatoCantidad(max, uxbDe(sku)) + ' disponibles' +
-      (venc ? ' &middot; vence ' + escapar(venc) : '') +
-      (lote ? ' &middot; lote ' + escapar(lote) : '') + '</div></div>' +
-    '<form method="post" action="' + base + '" target="_top">' +
-      '<input type="hidden" name="accion" value="egreso">' +
-      '<input type="hidden" name="col" value="' + escapar(col) + '">' +
-      '<input type="hidden" name="o" value="' + escapar(orig) + '">' +
-      '<input type="hidden" name="sku" value="' + escapar(sku) + '">' +
-      '<input type="hidden" name="lote" value="' + escapar(lote) + '">' +
-      '<input type="hidden" name="venc" value="' + escapar(venc) + '">' +
-      '<input type="hidden" name="max" value="' + max + '">' +
-      '<span class="lbl">Bultos cerrados que salen</span>' +
-      '<input class="sel" type="number" name="cant" min="0" max="' + Math.floor(max) + '" value="' + Math.floor(max) + '" required>' +
-      (esF1
-        ? '<span class="lbl">+ Unidades sueltas (de un bulto abierto)</span>' +
-          '<input class="sel" type="number" name="sueltas" min="0" placeholder="0" value="0">'
-        : '<input type="hidden" name="sueltas" value="0">' +
-          '<p class="vacio" style="margin:-6px 0 14px">Esta posici&oacute;n es de reserva (fila ' + orig.match(/\d/) + '): solo se manejan bultos cerrados.</p>') +
-      '<span class="lbl">Operario</span>' +
-      opcionesOperarios() +
-      '<button class="go" type="submit">Confirmar egreso</button>' +
-    '</form>' +
-    '</div></body></html>';
-}
-
-/* ---------- Buscar UxB (unidades por bulto) de un producto ---------- */
-function uxbDe(sku) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var hp = ss.getSheetByName(HOJA_PROD);
-  if (!hp || hp.getLastRow() < 2) return 1;
-  var v = hp.getRange(2, 1, hp.getLastRow() - 1, COL_UXB).getValues();
-  var buscado = String(sku).trim().toUpperCase();
-  for (var i = 0; i < v.length; i++) {
-    var nom = String(v[i][1] || '').trim().toUpperCase();
-    if (nom === buscado) {
-      var u = Number(v[i][COL_UXB - 1]);
-      return (u > 0) ? u : 1;
-    }
-  }
-  return 1;
-}
-
-/* ---------- Formatear cantidad decimal de bultos como "N bultos + M u." ---------- */
-function formatoCantidad(cantDecimal, uxb) {
-  var bultos = Math.floor(cantDecimal + 1e-9);
-  var sueltas = Math.round((cantDecimal - bultos) * uxb);
-  if (sueltas >= uxb) { bultos += 1; sueltas = 0; }
-  var txt = bultos + (bultos === 1 ? ' bulto' : ' bultos');
-  if (sueltas > 0) txt += ' + ' + sueltas + ' u.';
-  return txt;
-}
-
-/* ---------- Opciones de productos ---------- */
-function opcionesProductos() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var hp = ss.getSheetByName(HOJA_PROD);
-  var out = '<option value="">Eleg&iacute; el producto...</option>';
-  if (!hp || hp.getLastRow() < 2) return out;
-  var v = hp.getRange(2, 1, hp.getLastRow() - 1, 2).getValues();
-  for (var i = 0; i < v.length; i++) {
-    var cod = String(v[i][0] || '').trim();
-    var nom = String(v[i][1] || '').trim();
-    if (!nom) continue;
-    if (esEncabezado(cod, nom)) continue;
-    out += '<option value="' + escapar(nom) + '">' + escapar(nom) + (cod ? '  (' + escapar(cod) + ')' : '') + '</option>';
-  }
-  return out;
-}
-
-/* ---------- Ubicaciones agrupadas: primero la columna escaneada ---------- */
-function opcionesUbicacionesAgrupadas(colPref) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var hu = ss.getSheetByName(HOJA_UBIC);
-  if (!hu || hu.getLastRow() < 2) return '';
-  var v = hu.getRange(2, 1, hu.getLastRow() - 1, 8).getValues();
-  var esta = '', otras = '';
-  for (var i = 0; i < v.length; i++) {
-    var cod = String(v[i][0] || '').trim();
-    if (!cod) continue;
-    var est = String(v[i][6] || '').trim();
-    var op = '<option value="' + escapar(cod) + '">' + escapar(cod) + (est ? '  \u2014  ' + escapar(est) : '') + '</option>';
-    if (String(v[i][2] || '').toUpperCase().trim() === String(colPref).toUpperCase().trim()) esta += op;
-    else otras += op;
-  }
-  var out = '<option value="">Eleg&iacute; la posici&oacute;n...</option>';
-  if (esta) out += '<optgroup label="Columna ' + colPref + '">' + esta + '</optgroup>';
-  out += '<optgroup label="Otras columnas">' + otras + '</optgroup>';
-  return out;
-}
-
-/* ---------- Fecha desde input date (aaaa-mm-dd) ---------- */
-function fechaDesdeISO(t) {
-  if (!t) return '';
-  var m = String(t).trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!m) return '';
-  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-}
-
-/* ---------- Página: EGRESO RÁPIDO (por código, FEFO automático) ---------- */
-function paginaEgresoRapido(col, base) {
-  return '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-    '<a class="volver" target="_top" href="' + base + '?col=' + col + '">&#8592; Volver</a>' +
-    '<p class="col" style="font-size:28px">Egreso r&aacute;pido</p>' +
-    '<p class="sub">Descuenta autom&aacute;ticamente del pallet que vence primero. No hace falta elegir posici&oacute;n.</p>' +
-    '<form method="post" action="' + base + '" target="_top">' +
-      '<input type="hidden" name="accion" value="rapido">' +
-      '<input type="hidden" name="col" value="' + escapar(col) + '">' +
-      '<span class="lbl">Producto</span>' +
-      '<select class="sel" name="sku" required>' + opcionesProductos() + '</select>' +
-      '<span class="lbl">Bultos cerrados vendidos</span>' +
-      '<input class="sel" type="number" name="cant" min="0" placeholder="0" value="0">' +
-      '<span class="lbl">+ Unidades sueltas vendidas</span>' +
-      '<input class="sel" type="number" name="sueltas" min="0" placeholder="0" value="0">' +
-      '<span class="lbl">Operario</span>' +
-      opcionesOperarios() +
-      '<button class="go" type="submit">Descontar del stock</button>' +
-    '</form>' +
-    '</div></body></html>';
-}
-
-/* ---------- Guardar EGRESO RÁPIDO: reparte el descuento entre posiciones, FEFO ---------- */
-/* ---------- Núcleo: descuenta 'necesario' (bultos decimales) de un producto, empezando por lo que vence antes ---------- */
-function descontarFEFO(sku, necesario, oper) {
-  var uxb = uxbDe(sku);
-  var resultados = buscarProducto(sku);
-  var prod = null;
-  for (var i = 0; i < resultados.length; i++) {
-    if (resultados[i].nombre.toUpperCase() === sku.toUpperCase()) { prod = resultados[i]; break; }
-  }
-  var disponible = prod ? prod.total : 0;
-  if (necesario > disponible + 1e-9) {
-    throw new Error('No hay suficiente stock: ped&iacute;s ' + formatoCantidad(necesario, uxb) +
-      ' y en toda la c&aacute;mara hay ' + formatoCantidad(disponible, uxb) + '.');
-  }
-
-  var hr = hojaRespuestas();
-  var restante = necesario;
-  var usados = [];
-  for (var j = 0; j < prod.items.length && restante > 1e-9; j++) {
-    var it = prod.items[j];
-    var sacar = Math.min(it.bultos, restante);
-    restante -= sacar;
-
-    var po = partesUbic(it.ubic);
-    if (!po) continue;
-    var fvenc = fechaDesdeTexto(it.venc);
-    var nota = 'Egreso r&aacute;pido por c&oacute;digo (FEFO autom&aacute;tico)';
-    hr.appendRow([new Date(), po.col, po.fila, po.pos, 'Egreso', sku, sacar, it.lote, fvenc, oper, nota]);
-    usados.push({ ubic: it.ubic, cant: sacar });
-  }
-  return { uxb: uxb, usados: usados };
-}
-
-function respuestaEgresoRapido(p, base) {
-  var html;
-  try {
-    var sku     = String(p.sku || '').trim();
-    var bultos  = Number(p.cant) || 0;
-    var sueltas = Number(p.sueltas) || 0;
-    var oper    = String(p.oper || '').trim();
-
-    if (!sku) throw new Error('Eleg&iacute; el producto.');
-    var uxb = uxbDe(sku);
-    if (sueltas >= uxb) throw new Error('Las unidades sueltas (' + sueltas + ') no pueden ser ' +
-      (uxb > 1 ? uxb + ' o m&aacute;s (ser&iacute;a otro bulto entero).' : 'mayores o iguales al UxB de este producto.'));
-
-    var necesario = bultos + (sueltas / uxb);
-    if (necesario <= 0) throw new Error('Carg&aacute; alguna cantidad (bultos o unidades sueltas).');
-
-    var r = descontarFEFO(sku, necesario, oper);
-    SpreadsheetApp.flush();
-    var usados = r.usados;
-
-    var detalle = '';
-    for (var k = 0; k < usados.length; k++) {
-      detalle += '<div class="fila' + (k === 0 ? ' pri' : '') + '"><div class="fu">' + escapar(usados[k].ubic) + '</div>' +
-                 '<div class="fd">Se descont&oacute; de ac&aacute;</div>' +
-                 '<div class="fb">' + formatoCantidad(usados[k].cant, uxb) + '</div></div>';
+  function iniciar() {
+    if (!('BarcodeDetector' in window)) {
+      mostrarError('Este navegador no soporta el escaneo automático. Probá actualizando Chrome, o cargá el código a mano en la app.');
+      return;
     }
 
-    html = '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-      '<div class="ok">&#10004; Egreso r&aacute;pido registrado</div>' +
-      '<div class="orig"><b>' + escapar(sku) + '</b>' +
-        '<div class="meta">Se descontaron ' + formatoCantidad(necesario, uxb) + ', repartidos en ' + usados.length +
-        (usados.length === 1 ? ' posici&oacute;n' : ' posiciones') + '</div></div>' +
-      detalle +
-      '<a class="btn b1" style="margin-top:18px" target="_top" href="' + base + '?col=' + escapar(p.col || '') + '">Volver al men&uacute;</a>' +
-      '</div></body></html>';
-  } catch (err) {
-    html = pantallaError(base, p.col, err.message, 'rapido');
-  }
-  return salida(html);
-}
-
-/* ---------- Página: CARGA MASIVA (pegar varios productos de una vez) ---------- */
-function paginaCargaMasiva(col, base) {
-  return '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-    '<a class="volver" target="_top" href="' + base + '?col=' + col + '">&#8592; Volver</a>' +
-    '<p class="col" style="font-size:26px">Cargar consolidado</p>' +
-    '<p class="sub">Peg&aacute; la lista que te pas&oacute; David despu&eacute;s de leer la foto del control. Un producto por l&iacute;nea:<br>' +
-      '<b>C&Oacute;DIGO ; BULTOS ; UNIDADES SUELTAS</b><br>Ejemplo: 950139;2;3</p>' +
-    '<form method="post" action="' + base + '" target="_top">' +
-      '<input type="hidden" name="accion" value="masivo">' +
-      '<input type="hidden" name="col" value="' + escapar(col) + '">' +
-      '<textarea class="sel" name="lista" rows="10" style="font-family:monospace;font-size:14px" placeholder="950139;2;3&#10;950010;0;12&#10;950063;1;0" required></textarea>' +
-      '<span class="lbl">Operario</span>' +
-      opcionesOperarios() +
-      '<button class="go" type="submit">Descontar todo</button>' +
-    '</form>' +
-    '</div></body></html>';
-}
-
-/* ---------- Buscar el nombre (sku) de un producto a partir de su código ---------- */
-function nombrePorCodigo(codigo) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var hp = ss.getSheetByName(HOJA_PROD);
-  if (!hp || hp.getLastRow() < 2) return null;
-  var v = hp.getRange(2, 1, hp.getLastRow() - 1, 2).getValues();
-  var buscado = String(codigo).trim();
-  for (var i = 0; i < v.length; i++) {
-    var cod = String(v[i][0] || '').trim();
-    if (cod === buscado) return String(v[i][1] || '').trim();
-  }
-  return null;
-}
-
-/* ---------- Guardar CARGA MASIVA: procesa línea por línea, cada una con su propio FEFO ---------- */
-function respuestaCargaMasiva(p, base) {
-  var col   = p.col || '';
-  var lista = String(p.lista || '');
-  var oper  = String(p.oper || '').trim();
-
-  var lineas = lista.split(/\r?\n/);
-  var filas = '';
-  var ok = 0, mal = 0;
-
-  for (var i = 0; i < lineas.length; i++) {
-    var linea = lineas[i].trim();
-    if (!linea) continue;
-
-    var partes = linea.split(';');
-    var codigo  = (partes[0] || '').trim();
-    var bultos  = Number(partes[1]) || 0;
-    var sueltas = Number(partes[2]) || 0;
-
-    var estado = '', clase = '';
-    try {
-      if (!codigo) throw new Error('falta el c&oacute;digo');
-      var sku = nombrePorCodigo(codigo);
-      if (!sku) throw new Error('c&oacute;digo no encontrado en Productos');
-
-      var uxb = uxbDe(sku);
-      if (sueltas >= uxb) throw new Error('unidades sueltas (' + sueltas + ') inv&aacute;lidas para este producto (UxB=' + uxb + ')');
-
-      var necesario = bultos + (sueltas / uxb);
-      if (necesario <= 0) throw new Error('cantidad en 0, se omiti&oacute;');
-
-      var r = descontarFEFO(sku, necesario, oper);
-      estado = '&#10004; Descontado ' + formatoCantidad(necesario, uxb) + ' (' + r.usados.length +
-               (r.usados.length === 1 ? ' posici&oacute;n)' : ' posiciones)');
-      clase = 'pri';
-      ok++;
-    } catch (err) {
-      estado = '&#10008; ' + err.message;
-      clase = 'urg';
-      mal++;
-    }
-
-    filas += '<div class="fila ' + clase + '"><div class="fu">' + escapar(codigo || '?') + '</div>' +
-             '<div class="fd">' + estado + '</div></div>';
-  }
-  SpreadsheetApp.flush();
-
-  var html = '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-    '<p class="col" style="font-size:26px">Resultado</p>' +
-    '<div class="res"><div><b>' + ok + '</b><span>descontados</span></div><div><b>' + mal + '</b><span>con error</span></div></div>' +
-    filas +
-    '<a class="btn b1" style="margin-top:18px" target="_top" href="' + base + '?col=' + escapar(col) + '">Volver al men&uacute;</a>' +
-    '</div></body></html>';
-
-  return salida(html);
-}
-
-/* ---------- Página: FOTO del consolidado (captura + subida) ---------- */
-function paginaFotoConsolidado(col, base) {
-  return '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-    '<a class="volver" target="_top" href="' + base + '?col=' + col + '">&#8592; Volver</a>' +
-    '<p class="col" style="font-size:24px">Subir consolidado</p>' +
-    '<p class="sub">Sac&aacute; una foto (bien de frente, con luz), o eleg&iacute; el PDF o el archivo de texto que te da SIGMA. El sistema arma una lista para que la revises antes de descontar nada.</p>' +
-    '<div id="zonaSubida">' +
-      '<input type="file" id="foto" accept="image/*,application/pdf,text/plain,text/csv,.txt,.csv" class="sel" style="padding:14px">' +
-      '<span class="lbl">Operario</span>' +
-      opcionesOperarios() +
-      '<button class="go" id="btnProcesar" type="button" onclick="procesar()">Leer archivo</button>' +
-    '</div>' +
-    '<div id="cargando" style="display:none;text-align:center;padding:30px 0">' +
-      '<p style="font-size:16px;font-weight:700">Leyendo&#8230;</p>' +
-      '<p class="vacio">Puede tardar unos segundos (el PDF y la foto tardan m&aacute;s que el texto)</p>' +
-    '</div>' +
-    '<script>' +
-      'function procesar(){' +
-        'var f=document.getElementById("foto").files[0];' +
-        'if(!f){alert("Eleg\u00ED un archivo primero.");return;}' +
-        'var oper=document.querySelector("select[name=oper], input[name=oper]");' +
-        'var operVal=oper?oper.value:"";' +
-        'if(!operVal){alert("Eleg\u00ED tu nombre.");return;}' +
-        'document.getElementById("zonaSubida").style.display="none";' +
-        'document.getElementById("cargando").style.display="block";' +
-        'var r=new FileReader();' +
-        'r.onload=function(){' +
-          'var b64=r.result.split(",")[1];' +
-          'google.script.run.withSuccessHandler(function(html){document.open();document.write(html);document.close();})' +
-            '.withFailureHandler(function(e){alert("Error: "+e.message);document.getElementById("zonaSubida").style.display="block";document.getElementById("cargando").style.display="none";})' +
-            '.procesarFotoConsolidado(b64, f.type, "' + escapar(col) + '", operVal);' +
-        '};' +
-        'r.readAsDataURL(f);' +
-      '}' +
-    '</script>' +
-    '</div></body></html>';
-}
-
-/* ---------- Recibe el archivo (foto, PDF o texto) y arma la lista editable ---------- */
-function procesarFotoConsolidado(base64, mimeType, col, oper) {
-  var base = urlBase();
-  var bytes = Utilities.base64Decode(base64);
-  var texto = '';
-
-  var esTexto = mimeType.indexOf('text/') === 0 || mimeType === 'text/csv';
-  if (esTexto) {
-    // Texto plano (el export de SIGMA): se lee directo, sin OCR, es 100% confiable.
-    var blobTexto = Utilities.newBlob(bytes, mimeType, 'consolidado.txt');
-    try {
-      texto = blobTexto.getDataAsString('UTF-8');
-    } catch (eUtf) {
-      texto = blobTexto.getDataAsString('ISO-8859-1'); // por si SIGMA exporta en otra codificación
-    }
-  } else {
-    // Foto o PDF: pasa por el lector de texto de Google (Drive OCR).
-    var blob = Utilities.newBlob(bytes, mimeType, 'consolidado');
-    var docId = null;
-    try {
-      var archivo = Drive.Files.create(
-        { name: 'OCR temporal consolidado', mimeType: 'application/vnd.google-apps.document' },
-        blob,
-        { ocr: true, ocrLanguage: 'es' }
-      );
-      docId = archivo.id;
-      texto = DocumentApp.openById(docId).getBody().getText();
-    } finally {
-      if (docId) { try { Drive.Files.remove(docId); } catch (e2) {} }
-    }
-  }
-
-  var candidatos = extraerCandidatos(texto);
-  return paginaRevisarFoto(col, base, oper, candidatos, texto);
-}
-
-/* ---------- A partir del texto crudo del OCR, busca líneas con pinta de "código + cantidad" ---------- */
-function extraerCandidatos(texto) {
-  var out = [];
-  var re = /\b950\d{3}\b/g;
-  var m;
-  var posiciones = [];
-  while ((m = re.exec(texto)) !== null) {
-    posiciones.push({ codigo: m[0], idx: m.index });
-  }
-
-  for (var p = 0; p < posiciones.length; p++) {
-    var codigo = posiciones[p].codigo;
-    var inicioResto = posiciones[p].idx + codigo.length;
-    // El texto de este producto termina justo donde empieza el próximo código (o al final de todo)
-    var finResto = (p + 1 < posiciones.length) ? posiciones[p + 1].idx : texto.length;
-    var bloque = texto.slice(inicioResto, finResto);
-
-    var nombre = nombrePorCodigo(codigo);
-    if (!nombre) continue; // código no está en nuestro catálogo de congelados: se ignora
-
-    // Si encontramos el nombre exacto adentro del bloque, saltamos toda la descripción
-    // (que puede tener números propios, ej "X 4", "24 X 300") y miramos solo lo que sigue.
-    var bloqueUp = bloque.toUpperCase();
-    var idxNombre = bloqueUp.indexOf(nombre.toUpperCase());
-    var resto = (idxNombre > -1) ? bloque.slice(idxNombre + nombre.length) : bloque;
-
-    var numsCrudos = resto.match(/\d+(?:[.,]\d+)?/g) || [];
-    // Blindaje: una cantidad real de bultos/unidades nunca llega a 4 dígitos.
-    var nums = [];
-    for (var k = 0; k < numsCrudos.length; k++) {
-      var val = parseFloat(numsCrudos[k].replace(',', '.'));
-      if (val < 1000) nums.push(val);
-    }
-
-    // En el consolidado real las columnas van: Unidades, Bultos, Kilos, Cant.Tot...
-    var unidades = (nums[0] !== undefined) ? Math.round(nums[0]) : 0;
-    var bultos   = (nums[1] !== undefined) ? Math.round(nums[1]) : 0;
-
-    out.push({ codigo: codigo, nombre: nombre, bultos: bultos, unidades: unidades });
-  }
-  return out;
-}
-
-/* ---------- Pantalla de revisión: lista editable antes de confirmar el descuento ---------- */
-function paginaRevisarFoto(col, base, oper, candidatos, textoCrudo) {
-  var filas = '';
-  var totBultos = 0, totUnidades = 0;
-  if (candidatos.length === 0) {
-    filas = '<p class="vacio">No se reconoci&oacute; ning&uacute;n c&oacute;digo de tu cat&aacute;logo en la foto. Prob&aacute; con m&aacute;s luz, m&aacute;s cerca, o cargalo a mano con "Cargar consolidado".</p>';
-  } else {
-    for (var i = 0; i < candidatos.length; i++) {
-      var c = candidatos[i];
-      totBultos += c.bultos;
-      totUnidades += c.unidades;
-      filas += '<div class="fila">' +
-        '<div style="flex:1">' +
-          '<div style="font-weight:800;font-family:monospace">' + escapar(c.codigo) + '</div>' +
-          '<div class="meta" style="margin:2px 0 8px">' + escapar(c.nombre) + '</div>' +
-          '<div style="display:flex;gap:8px">' +
-            '<div style="flex:1"><span class="lbl" style="margin:0">Bultos</span>' +
-              '<input class="sel" style="margin:0" type="number" min="0" name="b_' + i + '" value="' + c.bultos + '"></div>' +
-            '<div style="flex:1"><span class="lbl" style="margin:0">Sueltas</span>' +
-              '<input class="sel" style="margin:0" type="number" min="0" name="s_' + i + '" value="' + c.unidades + '"></div>' +
-          '</div>' +
-        '</div></div>' +
-        '<input type="hidden" name="cod_' + i + '" value="' + escapar(c.codigo) + '">';
-    }
-  }
-
-  var resumen = '<div class="res">' +
-    '<div><b>' + candidatos.length + '</b><span>productos le&iacute;dos</span></div>' +
-    '<div><b>' + totBultos + '</b><span>bultos (total)</span></div>' +
-    '<div><b>' + totUnidades + '</b><span>unidades (total)</span></div>' +
-  '</div>' +
-  '<p class="vacio" style="margin:-6px 0 16px">Compar&aacute; estos 3 n&uacute;meros contra el papel: si la cantidad de productos no coincide, falt&oacute; leer alguno — volv&eacute; a sacar la foto o agregalo a mano en "Cargar consolidado".</p>';
-
-  return '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-    '<a class="volver" target="_top" href="' + base + '?vista=foto&col=' + col + '">&#8592; Volver</a>' +
-    '<p class="col" style="font-size:24px">Revis&aacute; antes de descontar</p>' +
-    resumen +
-    '<div class="dif">Esto es lo que se ley&oacute; de la foto. Corregilo si algo est&aacute; mal — nada se descuenta hasta que confirmes.</div>' +
-    '<form method="post" action="' + base + '" target="_top">' +
-      '<input type="hidden" name="accion" value="confirmarfoto">' +
-      '<input type="hidden" name="col" value="' + escapar(col) + '">' +
-      '<input type="hidden" name="oper" value="' + escapar(oper) + '">' +
-      '<input type="hidden" name="n" value="' + candidatos.length + '">' +
-      filas +
-      (candidatos.length > 0 ? '<button class="go" type="submit">Confirmar y descontar</button>' : '') +
-    '</form>' +
-    '</div></body></html>';
-}
-
-/* ---------- Guardar lo confirmado desde la pantalla de revisión de la foto ---------- */
-function respuestaConfirmarFoto(p, base) {
-  var col = p.col || '';
-  var oper = String(p.oper || '').trim();
-  var n = Number(p.n) || 0;
-  var filas = '', ok = 0, mal = 0;
-
-  for (var i = 0; i < n; i++) {
-    var codigo = String(p['cod_' + i] || '').trim();
-    var bultos = Number(p['b_' + i]) || 0;
-    var sueltas = Number(p['s_' + i]) || 0;
-    var estado = '', clase = '';
-    try {
-      var sku = nombrePorCodigo(codigo);
-      if (!sku) throw new Error('c&oacute;digo no encontrado');
-      var uxb = uxbDe(sku);
-      if (sueltas >= uxb) throw new Error('unidades sueltas inv&aacute;lidas (UxB=' + uxb + ')');
-      var necesario = bultos + (sueltas / uxb);
-      if (necesario <= 0) { continue; }
-      var r = descontarFEFO(sku, necesario, oper);
-      estado = '&#10004; Descontado ' + formatoCantidad(necesario, uxb);
-      clase = 'pri';
-      ok++;
-    } catch (err) {
-      estado = '&#10008; ' + err.message;
-      clase = 'urg';
-      mal++;
-    }
-    filas += '<div class="fila ' + clase + '"><div class="fu">' + escapar(codigo) + '</div><div class="fd">' + estado + '</div></div>';
-  }
-  SpreadsheetApp.flush();
-
-  var html = '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-    '<p class="col" style="font-size:26px">Resultado</p>' +
-    '<div class="res"><div><b>' + ok + '</b><span>descontados</span></div><div><b>' + mal + '</b><span>con error</span></div></div>' +
-    filas +
-    '<a class="btn b1" style="margin-top:18px" target="_top" href="' + base + '?col=' + escapar(col) + '">Volver al men&uacute;</a>' +
-    '</div></body></html>';
-  return salida(html);
-}
-
-/* ---------- Página: MOVER paso 1 (elegir qué mover) ---------- */
-function paginaMoverElegir(col, base) {
-  var datos = leerColumna(col, '');
-  var cuerpo = '';
-  var hay = false;
-
-  for (var i = 0; i < datos.length; i++) {
-    var u = datos[i];
-    for (var p = 0; p < u.productos.length; p++) {
-      hay = true;
-      var it = u.productos[p];
-      var q = '?vista=mover2' +
-              '&col=' + encodeURIComponent(col) +
-              '&o=' + encodeURIComponent(u.codigo) +
-              '&sku=' + encodeURIComponent(it.sku) +
-              '&lote=' + encodeURIComponent(it.lote) +
-              '&max=' + encodeURIComponent(it.bultos) +
-              '&venc=' + encodeURIComponent(it.venc);
-      cuerpo += '<a class="fila" style="text-decoration:none;color:inherit" target="_top" href="' + base + q + '">' +
-                  '<div class="fu">' + u.codigo + '</div>' +
-                  '<div class="fd"><b>' + escapar(it.sku) + '</b>' +
-                    (it.venc ? '<br>Vence ' + it.venc : '') +
-                    (it.lote ? '<br>Lote ' + escapar(it.lote) : '') + '</div>' +
-                  '<div class="fb">' + formatoCantidad(it.bultos, uxbDe(it.sku)) + '</div>' +
-                '</a>';
-    }
-  }
-  if (!hay) cuerpo = '<p class="vacio">La columna ' + col + ' no tiene mercader&iacute;a para mover.</p>';
-
-  return '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-    '<a class="volver" target="_top" href="' + base + '?col=' + col + '">&#8592; Volver</a>' +
-    '<p class="col" style="font-size:30px">Mover producto</p>' +
-    '<p class="sub">Toc&aacute; qu&eacute; quer&eacute;s mover de la columna ' + col + '</p>' +
-    cuerpo +
-    '</div></body></html>';
-}
-
-/* ---------- Página: MOVER paso 2 (destino y cantidad) ---------- */
-function paginaMoverDestino(par, base) {
-  var col  = par.col  || '';
-  var orig = par.o    || '';
-  var sku  = par.sku  || '';
-  var lote = par.lote || '';
-  var max  = Number(par.max) || 0;
-  var venc = par.venc || '';
-
-  var opciones = opcionesUbicaciones(orig);
-  var opsOper  = opcionesOperarios();
-
-  return '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-    '<a class="volver" target="_top" href="' + base + '?vista=mover&col=' + col + '">&#8592; Volver</a>' +
-    '<p class="col" style="font-size:30px">Mover producto</p>' +
-    '<div class="orig"><div class="fu">' + escapar(orig) + '</div>' +
-      '<b>' + escapar(sku) + '</b>' +
-      '<div class="meta">' + max + ' bultos disponibles' +
-      (venc ? ' &middot; vence ' + escapar(venc) : '') +
-      (lote ? ' &middot; lote ' + escapar(lote) : '') + '</div></div>' +
-    '<div class="flecha">&#8595;</div>' +
-    '<form method="post" action="' + base + '" target="_top">' +
-      '<input type="hidden" name="accion" value="mover">' +
-      '<input type="hidden" name="col" value="' + escapar(col) + '">' +
-      '<input type="hidden" name="o" value="' + escapar(orig) + '">' +
-      '<input type="hidden" name="sku" value="' + escapar(sku) + '">' +
-      '<input type="hidden" name="lote" value="' + escapar(lote) + '">' +
-      '<input type="hidden" name="venc" value="' + escapar(venc) + '">' +
-      '<input type="hidden" name="max" value="' + max + '">' +
-      '<span class="lbl">Nueva posici&oacute;n</span>' +
-      '<select class="sel" name="d" required>' + opciones + '</select>' +
-      '<span class="lbl">Cantidad de bultos a mover</span>' +
-      '<input class="sel" type="number" name="cant" min="1" max="' + max + '" value="' + max + '" required>' +
-      '<span class="lbl">Operario</span>' +
-      opsOper +
-      '<button class="go" type="submit">Confirmar movimiento</button>' +
-    '</form>' +
-    '</div></body></html>';
-}
-
-/* ---------- Guardar el movimiento (2 registros: salida + entrada) ---------- */
-function doPost(e) {
-  var base = urlBase();
-  var p = (e && e.parameter) ? e.parameter : {};
-  var html;
-
-  try {
-    var accion = String(p.accion || '');
-    if (accion === 'ingreso') return respuestaIngreso(p, base);
-    if (accion === 'egreso')  return respuestaEgreso(p, base);
-    if (accion === 'ajuste')  return respuestaAjuste(p, base);
-    if (accion === 'rapido')  return respuestaEgresoRapido(p, base);
-    if (accion === 'masivo')  return respuestaCargaMasiva(p, base);
-    if (accion === 'confirmarfoto') return respuestaConfirmarFoto(p, base);
-    if (accion !== 'mover') throw new Error('Acci&oacute;n desconocida.');
-
-    var orig = String(p.o || '').trim();
-    var dest = String(p.d || '').trim();
-    var sku  = String(p.sku || '').trim();
-    var lote = String(p.lote || '').trim();
-    var cant = Number(p.cant) || 0;
-    var max  = Number(p.max) || 0;
-    var oper = String(p.oper || '').trim();
-    var venc = String(p.venc || '').trim();
-
-    if (!orig || !dest) throw new Error('Falta el origen o el destino.');
-    if (orig === dest)  throw new Error('El destino es la misma posici&oacute;n que el origen.');
-    if (cant <= 0)      throw new Error('La cantidad debe ser mayor a 0.');
-    if (cant > max)     throw new Error('No pod&eacute;s mover ' + cant + ' bultos: en ' + orig + ' hay ' + max + '.');
-
-    var ss = SpreadsheetApp.getActiveSpreadsheet();
-    var hr = ss.getSheetByName(HOJA_RESP);
-    if (!hr) throw new Error('No se encontr&oacute; la hoja de respuestas.');
-    if (hr.getLastRow() >= 998) throw new Error('La hoja de respuestas est&aacute; llena (l&iacute;mite 1000 filas). Avisale a David.');
-
-    var po = partesUbic(orig);
-    var pd = partesUbic(dest);
-    if (!po || !pd) throw new Error('El c&oacute;digo de ubicaci&oacute;n no tiene el formato esperado.');
-
-    var fvenc = fechaDesdeTexto(venc);
-    var ahora = new Date();
-
-    // Salida del origen
-    hr.appendRow([ahora, po.col, po.fila, po.pos, 'Egreso', sku, cant, lote, fvenc, oper, 'Traslado a ' + dest]);
-    // Entrada al destino
-    hr.appendRow([new Date(ahora.getTime() + 1000), pd.col, pd.fila, pd.pos, 'Ingreso', sku, cant, lote, fvenc, oper, 'Traslado desde ' + orig]);
-
-    SpreadsheetApp.flush();
-
-    html = '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-      '<div class="ok">&#10004; Movimiento registrado</div>' +
-      '<div class="orig"><b>' + escapar(sku) + '</b>' +
-        '<div class="meta">' + cant + ' bultos</div></div>' +
-      '<div class="fila"><div class="fu">' + escapar(orig) + '</div>' +
-        '<div class="fd">Sali&oacute; de ac&aacute;</div></div>' +
-      '<div class="flecha">&#8595;</div>' +
-      '<div class="fila pri"><div class="fu">' + escapar(dest) + '</div>' +
-        '<div class="fd">Nueva ubicaci&oacute;n</div></div>' +
-      '<a class="btn b1" style="margin-top:18px" target="_top" href="' + base + '?col=' + escapar(p.col || '') + '">Volver al men&uacute;</a>' +
-      '</div></body></html>';
-
-  } catch (err) {
-    html = '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-      '<p class="col" style="font-size:26px">No se pudo mover</p>' +
-      '<div class="err">' + err.message + '</div>' +
-      '<a class="btn b2" target="_top" href="' + base + '?vista=mover&col=' + escapar(p.col || '') + '">Volver a intentar</a>' +
-      '</div></body></html>';
-  }
-
-  return HtmlService.createHtmlOutput(html)
-    .setTitle('WMS Congelados')
-    .addMetaTag('viewport', 'width=device-width, initial-scale=1')
-    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
-}
-
-/* ---------- Guardar INGRESO (1 registro) ---------- */
-function respuestaIngreso(p, base) {
-  var html;
-  try {
-    var dest = String(p.d || '').trim();
-    var sku  = String(p.sku || '').trim();
-    var lote = String(p.lote || '').trim();
-    var cant = Number(p.cant) || 0;
-    var oper = String(p.oper || '').trim();
-    var fvenc = fechaDesdeISO(p.venc);
-
-    if (!sku)      throw new Error('Eleg&iacute; el producto.');
-    if (!dest)     throw new Error('Eleg&iacute; la posici&oacute;n.');
-    if (cant <= 0) throw new Error('La cantidad debe ser mayor a 0.');
-
-    var pd = partesUbic(dest);
-    if (!pd) throw new Error('El c&oacute;digo de ubicaci&oacute;n no tiene el formato esperado.');
-
-    var hr = hojaRespuestas();
-    hr.appendRow([new Date(), pd.col, pd.fila, pd.pos, 'Ingreso', sku, cant, lote, fvenc, oper, 'Ingreso desde la app']);
-    SpreadsheetApp.flush();
-
-    html = pantallaOK(base, p.col, 'Ingreso registrado', sku, cant, dest, 'Entr&oacute; ac&aacute;');
-  } catch (err) {
-    html = pantallaError(base, p.col, err.message, 'ingreso');
-  }
-  return salida(html);
-}
-
-/* ---------- Guardar EGRESO (1 registro) ---------- */
-function respuestaEgreso(p, base) {
-  var html;
-  try {
-    var orig = String(p.o || '').trim();
-    var sku  = String(p.sku || '').trim();
-    var lote = String(p.lote || '').trim();
-    var bultos  = Number(p.cant) || 0;
-    var sueltas = Number(p.sueltas) || 0;
-    var max  = Number(p.max) || 0;
-    var oper = String(p.oper || '').trim();
-    var fvenc = fechaDesdeTexto(p.venc);
-
-    if (!orig) throw new Error('Falta la posici&oacute;n de origen.');
-    if (bultos < 0 || sueltas < 0) throw new Error('Las cantidades no pueden ser negativas.');
-    if (sueltas > 0 && !esFila1(orig)) throw new Error('En posiciones de reserva (fila 2 y 3) solo se manejan bultos cerrados.');
-
-    var uxb = uxbDe(sku);
-    if (sueltas >= uxb) throw new Error('Las unidades sueltas (' + sueltas + ') no pueden ser ' +
-      (uxb > 1 ? uxb + ' o m&aacute;s (ser&iacute;a otro bulto entero).' : 'mayores o iguales al UxB de este producto.'));
-
-    var cant = bultos + (sueltas / uxb);
-    if (cant <= 0)  throw new Error('Carg&aacute; alguna cantidad (bultos o unidades sueltas).');
-    if (cant > max + 1e-9) throw new Error('No pod&eacute;s sacar ' + formatoCantidad(cant, uxb) +
-      ': en ' + orig + ' hay ' + formatoCantidad(max, uxb) + '.');
-
-    var po = partesUbic(orig);
-    if (!po) throw new Error('El c&oacute;digo de ubicaci&oacute;n no tiene el formato esperado.');
-
-    var nota = 'Egreso desde la app' + (sueltas > 0 ? ' (' + bultos + ' bultos + ' + sueltas + ' u.)' : '');
-    var hr = hojaRespuestas();
-    hr.appendRow([new Date(), po.col, po.fila, po.pos, 'Egreso', sku, cant, lote, fvenc, oper, nota]);
-    SpreadsheetApp.flush();
-
-    html = pantallaOK(base, p.col, 'Egreso registrado', sku, formatoCantidad(cant, uxb), orig, 'Sali&oacute; de ac&aacute;');
-  } catch (err) {
-    html = pantallaError(base, p.col, err.message, 'egreso');
-  }
-  return salida(html);
-}
-
-/* ---------- Guardar AJUSTE (fija el stock al valor contado) ---------- */
-function respuestaAjuste(p, base) {
-  var html;
-  try {
-    var orig = String(p.o || '').trim();
-    var sku  = String(p.sku || '').trim();
-    var lote = String(p.lote || '').trim();
-    var bultos  = Number(p.cant);
-    var sueltas = Number(p.sueltas) || 0;
-    var max  = Number(p.max) || 0;
-    var oper = String(p.oper || '').trim();
-    var fvenc = fechaDesdeTexto(p.venc);
-
-    if (!orig) throw new Error('Falta la posici&oacute;n.');
-    if (isNaN(bultos) || bultos < 0 || sueltas < 0) throw new Error('Las cantidades no pueden ser negativas.');
-    if (sueltas > 0 && !esFila1(orig)) throw new Error('En posiciones de reserva (fila 2 y 3) solo se manejan bultos cerrados.');
-
-    var uxb = uxbDe(sku);
-    if (sueltas >= uxb) throw new Error('Las unidades sueltas (' + sueltas + ') no pueden ser ' +
-      (uxb > 1 ? uxb + ' o m&aacute;s (ser&iacute;a otro bulto entero).' : 'mayores o iguales al UxB de este producto.'));
-
-    var cant = bultos + (sueltas / uxb);
-
-    var po = partesUbic(orig);
-    if (!po) throw new Error('El c&oacute;digo de ubicaci&oacute;n no tiene el formato esperado.');
-
-    var difU = Math.round((cant - max) * uxb);   // diferencia expresada en unidades sueltas
-    var nota = 'Ajuste por conteo (sistema ' + formatoCantidad(max, uxb) + ', contado ' + formatoCantidad(cant, uxb) +
-               (difU === 0 ? ', sin diferencia' : (difU > 0 ? ', sobran ' + difU + ' u.' : ', faltan ' + Math.abs(difU) + ' u.')) + ')';
-
-    var hr = hojaRespuestas();
-    hr.appendRow([new Date(), po.col, po.fila, po.pos, 'Ajuste', sku, cant, lote, fvenc, oper, nota]);
-    SpreadsheetApp.flush();
-
-    var detalle = (difU === 0)
-      ? 'El conteo coincide con el sistema'
-      : (difU > 0 ? 'Sobraban ' + difU + ' unidades' : 'Faltaban ' + Math.abs(difU) + ' unidades');
-
-    html = '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-      '<div class="ok">&#10004; Ajuste registrado</div>' +
-      '<div class="orig"><b>' + escapar(sku) + '</b>' +
-        '<div class="meta">Antes: ' + formatoCantidad(max, uxb) + ' &nbsp;&rarr;&nbsp; Ahora: <b>' + formatoCantidad(cant, uxb) + '</b></div></div>' +
-      (difU === 0 ? '' : '<div class="dif">' + detalle + '</div>') +
-      '<div class="fila pri"><div class="fu">' + escapar(orig) + '</div>' +
-        '<div class="fd">' + detalle + '</div></div>' +
-      '<a class="btn b1" style="margin-top:18px" target="_top" href="' + base + '?col=' + escapar(p.col || '') + '">Volver al men&uacute;</a>' +
-      '</div></body></html>';
-  } catch (err) {
-    html = pantallaError(base, p.col, err.message, 'ajuste');
-  }
-  return salida(html);
-}
-
-/* ---------- Helpers comunes ---------- */
-function hojaRespuestas() {
-  var hr = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(HOJA_RESP);
-  if (!hr) throw new Error('No se encontr&oacute; la hoja de respuestas.');
-  if (hr.getLastRow() >= 998) throw new Error('La hoja de respuestas est&aacute; llena (l&iacute;mite 1000 filas).');
-  return hr;
-}
-
-function pantallaOK(base, col, titulo, sku, cant, ubic, leyenda) {
-  var texto = (typeof cant === 'number') ? (cant + (cant === 1 ? ' bulto' : ' bultos')) : cant;
-  return '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-    '<div class="ok">&#10004; ' + titulo + '</div>' +
-    '<div class="orig"><b>' + escapar(sku) + '</b><div class="meta">' + texto + '</div></div>' +
-    '<div class="fila pri"><div class="fu">' + escapar(ubic) + '</div>' +
-      '<div class="fd">' + leyenda + '</div></div>' +
-    '<a class="btn b1" style="margin-top:18px" target="_top" href="' + base + '?col=' + escapar(col || '') + '">Volver al men&uacute;</a>' +
-    '</div></body></html>';
-}
-
-function pantallaError(base, col, msg, vista) {
-  return '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-    '<p class="col" style="font-size:26px">No se pudo guardar</p>' +
-    '<div class="err">' + msg + '</div>' +
-    '<a class="btn b2" target="_top" href="' + base + '?vista=' + vista + '&col=' + escapar(col || '') + '">Volver a intentar</a>' +
-    '</div></body></html>';
-}
-
-function salida(html) {
-  return HtmlService.createHtmlOutput(html)
-    .setTitle('WMS Congelados')
-    .addMetaTag('viewport', 'width=device-width, initial-scale=1')
-    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
-}
-
-/* ---------- Opciones de ubicaciones para el destino ---------- */
-function opcionesUbicaciones(excluir) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var hu = ss.getSheetByName(HOJA_UBIC);
-  if (!hu || hu.getLastRow() < 2) return '';
-  var v = hu.getRange(2, 1, hu.getLastRow() - 1, 8).getValues();
-  var out = '<option value="">Eleg&iacute; la nueva posici&oacute;n...</option>';
-  for (var i = 0; i < v.length; i++) {
-    var cod = String(v[i][0] || '').trim();
-    if (!cod || cod === excluir) continue;
-    var est = String(v[i][6] || '').trim();
-    out += '<option value="' + escapar(cod) + '">' + escapar(cod) + (est ? '  —  ' + escapar(est) : '') + '</option>';
-  }
-  return out;
-}
-
-/* ---------- Operarios (los que ya cargaron movimientos) ---------- */
-function opcionesOperarios() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var hm = ss.getSheetByName(HOJA_MOV);
-  var vistos = {};
-  var lista = [];
-  if (hm && hm.getLastRow() > 1) {
-    var v = hm.getRange(2, 9, hm.getLastRow() - 1, 1).getValues();
-    for (var i = 0; i < v.length; i++) {
-      var o = String(v[i][0] || '').trim();
-      if (o && !vistos[o]) { vistos[o] = true; lista.push(o); }
-    }
-  }
-  if (lista.length === 0) {
-    return '<input class="sel" type="text" name="oper" placeholder="Tu nombre" required>';
-  }
-  var out = '<select class="sel" name="oper" required><option value="">Eleg&iacute; tu nombre...</option>';
-  for (var j = 0; j < lista.length; j++) {
-    out += '<option value="' + escapar(lista[j]) + '">' + escapar(lista[j]) + '</option>';
-  }
-  return out + '</select>';
-}
-
-/* ---------- Partir un código de ubicación: A1-F -> {col:A, fila:1, pos:F} ---------- */
-function partesUbic(cod) {
-  var m = String(cod).trim().match(/^([A-Za-z])(\d)-(.+)$/);
-  if (!m) return null;
-  return { col: m[1].toUpperCase(), fila: m[2], pos: m[3] };
-}
-
-/* ---------- Fecha: texto dd/mm/aaaa -> Date ---------- */
-function fechaDesdeTexto(t) {
-  if (!t) return '';
-  var m = String(t).trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (!m) return '';
-  return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
-}
-/* ---------- Página: buscador de producto ---------- */
-function paginaBuscar(q, col, base) {
-  var volver = col ? (base + '?col=' + col) : (base + '?');
-
-  var form =
-    '<form class="busq" method="get" action="' + base + '" target="_top">' +
-      '<input type="hidden" name="vista" value="buscar">' +
-      (col ? '<input type="hidden" name="col" value="' + col + '">' : '') +
-      '<input type="text" name="q" value="' + escapar(q) + '" placeholder="C&oacute;digo o nombre..." autocomplete="off">' +
-      '<button type="submit">Buscar</button>' +
-    '</form>';
-
-  var cuerpo = '';
-  if (!q) {
-    cuerpo = '<p class="vacio">Escrib&iacute; el c&oacute;digo del producto (ej: 950010) o parte del nombre (ej: PATY CLASICO).</p>';
-  } else {
-    var res = buscarProducto(q);
-    if (res.length === 0) {
-      cuerpo = '<p class="vacio">No se encontr&oacute; ning&uacute;n producto que coincida con "' + escapar(q) + '".</p>';
+    var formatosPedidos = ['itf', 'ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'code_93', 'codabar', 'data_matrix', 'qr_code'];
+
+    var armar = function (formatos) {
+      detector = new BarcodeDetector({ formats: formatos });
+      textoFormatos = 'Formatos: ' + formatos.join(', ');
+      diag(textoFormatos);
+      abrirCamara();
+    };
+
+    if (BarcodeDetector.getSupportedFormats) {
+      BarcodeDetector.getSupportedFormats().then(function (soportados) {
+        var usar = formatosPedidos.filter(function (f) { return soportados.indexOf(f) > -1; });
+        if (usar.length === 0) usar = soportados; // por si ninguno de los pedidos coincide, usamos todos los que haya
+        armar(usar);
+      }).catch(function () { armar(formatosPedidos); });
     } else {
-      for (var i = 0; i < res.length; i++) {
-        var p = res[i];
-        cuerpo += '<p class="pnom">' + escapar(p.nombre) + '</p>';
-        cuerpo += '<p class="pcod">' + escapar(p.codigo) + '</p>';
+      armar(formatosPedidos);
+    }
+  }
 
-        if (p.items.length === 0) {
-          cuerpo += '<p class="vacio">Sin stock en la c&aacute;mara.</p>';
-        } else {
-          cuerpo += '<div class="tot">Total: <b>' + formatoCantidad(p.total, uxbDe(p.nombre)) + '</b> en ' +
-                    p.items.length + ' ubicaci&oacute;n' + (p.items.length > 1 ? 'es' : '') + '</div>';
-          for (var j = 0; j < p.items.length; j++) {
-            var it = p.items[j];
-            var urgente = (it.dias !== null && it.dias <= 7);
-            var clase = urgente ? 'fila urg' : (j === 0 ? 'fila pri' : 'fila');
-            var tag = '';
-            if (j === 0) tag += '<span class="tag">SACAR ESTE</span>';
-            if (urgente) tag += '<span class="tag r">VENCE YA</span>';
-            var det = it.venc ? ('Vence ' + it.venc + (it.dias !== null ? ' &middot; ' + it.dias + ' d&iacute;as' : '')) : 'Sin vencimiento cargado';
-            if (it.lote) det += '<br>Lote ' + escapar(it.lote);
-            cuerpo += '<div class="' + clase + '">' +
-                        '<div class="fu">' + it.ubic + '</div>' +
-                        '<div class="fd">' + det + tag + '</div>' +
-                        '<div class="fb">' + formatoCantidad(it.bultos, uxbDe(it.sku)) + '</div>' +
-                      '</div>';
+  function abrirCamara() {
+    navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: 'environment',
+        width: { ideal: 1920 },
+        height: { ideal: 1080 }
+      }
+    }).then(function (s) {
+      stream = s;
+      var v = document.getElementById('video');
+      v.srcObject = s;
+      v.play().catch(function (e) { diag('No se pudo iniciar el video: ' + e.message); });
+
+      var avisarListo = function () {
+        var track = s.getVideoTracks()[0];
+        var settings = (track && track.getSettings) ? track.getSettings() : {};
+        textoFormatos = textoFormatos.split(' · Resolución')[0]; // evita duplicar si dispara más de un evento
+        textoFormatos += ' · Resolución: ' + (settings.width || '?') + 'x' + (settings.height || '?');
+        diag(textoFormatos + ' · intentos: ' + intentos);
+      };
+      v.addEventListener('loadedmetadata', avisarListo);
+      v.addEventListener('loadeddata', avisarListo);
+      v.addEventListener('canplay', avisarListo);
+
+      loop = setInterval(function () {
+        if (valorDetectado) return;
+        intentos++;
+        detector.detect(v).then(function (codigos) {
+          diag(textoFormatos + ' · intentos: ' + intentos + (errores ? ' · errores: ' + errores : ''));
+          if (codigos.length > 0 && !valorDetectado) {
+            valorDetectado = codigos[0].rawValue;
+            var formatoLeido = codigos[0].format || '';
+            detenerCamara();
+            document.getElementById('video').style.display = 'none';
+            var m = document.getElementById('msgResultado');
+            m.className = 'msg ok';
+            m.style.display = 'block';
+            m.textContent = 'Código detectado' + (formatoLeido ? ' (' + formatoLeido + ')' : '') + ':';
+            var c = document.getElementById('valorLeido');
+            c.style.display = 'block';
+            c.textContent = valorDetectado;
+            document.getElementById('btnVolver').style.display = 'block';
+            document.getElementById('btnReintentar').style.display = 'block';
           }
-        }
-      }
-    }
-  }
-
-  return '<!DOCTYPE html><html><head><meta charset="utf-8">' + estilos() + '</head><body><div class="wrap">' +
-    '<a class="volver" target="_top" href="' + volver + '">&#8592; Volver</a>' +
-    '<p class="col" style="font-size:30px">Buscar producto</p>' +
-    form + cuerpo +
-    '</div></body></html>';
-}
-
-/* ---------- Búsqueda: devuelve productos con sus palets ordenados por vencimiento ---------- */
-function buscarProducto(q) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var hp = ss.getSheetByName(HOJA_PROD);
-  var hm = ss.getSheetByName(HOJA_MOV);
-  if (!hp) return [];
-
-  var texto = String(q).toUpperCase().trim();
-  if (!texto) return [];
-
-  // Productos: A = código, B = nombre
-  var prods = [];
-  if (hp.getLastRow() > 1) {
-    var pv = hp.getRange(2, 1, hp.getLastRow() - 1, 2).getValues();
-    for (var i = 0; i < pv.length; i++) {
-      var cod = String(pv[i][0] || '').trim();
-      var nom = String(pv[i][1] || '').trim();
-      if (!cod && !nom) continue;
-      if (esEncabezado(cod, nom)) continue;
-      if (cod.toUpperCase().indexOf(texto) > -1 || nom.toUpperCase().indexOf(texto) > -1) {
-        prods.push({ codigo: cod, nombre: nom, items: [], total: 0 });
-      }
-    }
-  }
-  if (prods.length === 0) return [];
-
-  // Movimientos vigentes agrupados por nombre de producto
-  var porNombre = {};
-  if (hm && hm.getLastRow() > 1) {
-    var mv = hm.getRange(2, 1, hm.getLastRow() - 1, 13).getValues();
-    for (var k = 0; k < mv.length; k++) {
-      var f = mv[k];
-      if (String(f[11]).toUpperCase().trim().indexOf('SI') !== 0) continue;
-      var saldo = Number(f[10]) || 0;
-      if (saldo <= 0) continue;
-      var nom2 = String(f[3]).trim().toUpperCase();
-      if (!porNombre[nom2]) porNombre[nom2] = [];
-      porNombre[nom2].push({
-        ubic: String(f[2]).trim(),
-        lote: String(f[4] || '').trim(),
-        bultos: saldo,
-        venc: formatoFecha(f[12]),
-        dias: diasHasta(f[12])
-      });
-    }
-  }
-
-  for (var p = 0; p < prods.length; p++) {
-    var lista = porNombre[prods[p].nombre.toUpperCase()] || [];
-    // Orden FEFO: primero lo que vence antes; lo que no tiene fecha, al final
-    lista.sort(function (a, b) {
-      if (a.dias === null && b.dias === null) return 0;
-      if (a.dias === null) return 1;
-      if (b.dias === null) return -1;
-      return a.dias - b.dias;
-    });
-    var t = 0;
-    for (var z = 0; z < lista.length; z++) t += lista[z].bultos;
-    prods[p].items = lista;
-    prods[p].total = t;
-  }
-  return prods;
-}
-
-/* ---------- Lectura de datos ---------- */
-function leerColumna(col, nivelFiltro) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var hu = ss.getSheetByName(HOJA_UBIC);
-  var hm = ss.getSheetByName(HOJA_MOV);
-  if (!hu) return [];
-
-  // Ubicaciones: A=Código B=Lado C=Columna D=Nivel E=Posición
-  var ub = hu.getRange(2, 1, Math.max(hu.getLastRow() - 1, 1), 5).getValues();
-
-  // Movimientos: C=Ubicación(3) D=SKU(4) E=Lote(5) K=Saldo(11) L=Vigente(12) M=Venc(13)
-  var mv = [];
-  if (hm && hm.getLastRow() > 1) {
-    mv = hm.getRange(2, 1, hm.getLastRow() - 1, 13).getValues();
-  }
-
-  // Agrupar movimientos vigentes por ubicación
-  var porUbic = {};
-  for (var i = 0; i < mv.length; i++) {
-    var fila = mv[i];
-    var vigente = String(fila[11]).toUpperCase().trim();
-    if (vigente.indexOf('SI') !== 0) continue;
-
-    var ubic = String(fila[2]).trim();
-    if (!ubic) continue;
-
-    var saldo = Number(fila[10]) || 0;
-    if (saldo <= 0) continue;
-
-    if (!porUbic[ubic]) porUbic[ubic] = [];
-    porUbic[ubic].push({
-      sku: String(fila[3]).trim(),
-      lote: String(fila[4] || '').trim(),
-      bultos: saldo,
-      venc: formatoFecha(fila[12]),
-      dias: diasHasta(fila[12])
+        }).catch(function (e) {
+          errores++;
+          diag(textoFormatos + ' · intentos: ' + intentos + ' · errores: ' + errores + ' · ' + (e && e.message ? e.message : e));
+        });
+      }, 350);
+    }).catch(function (e) {
+      mostrarError('No se pudo abrir la cámara: ' + e.message + '. Revisá que le hayas dado permiso de cámara a esta página en el navegador.');
     });
   }
 
-  var salida = [];
-  for (var j = 0; j < ub.length; j++) {
-    var f = ub[j];
-    var codigo = String(f[0] || '').trim();
-    if (!codigo) continue;
-    if (String(f[2] || '').toUpperCase().trim() !== col) continue;
-    if (nivelFiltro && String(f[3]).trim() !== String(nivelFiltro).trim()) continue;
-
-    salida.push({
-      codigo: codigo,
-      nivel: f[3],
-      posicion: f[4],
-      productos: porUbic[codigo] || []
-    });
+  function detenerCamara() {
+    if (loop) clearInterval(loop);
+    if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
   }
-  return salida;
-}
 
-/* ---------- Detecta filas de encabezado repetido en Productos ---------- */
-function esEncabezado(cod, nom) {
-  var c = String(cod).toUpperCase().trim();
-  var n = String(nom).toUpperCase().trim();
-  return (c === 'SKU' || n === 'NOMBRE DEL PRODUCTO' || n === 'NOMBRE' || n === 'PRODUCTO');
-}
-
-/* ---------- Utilidades ---------- */
-function formatoFecha(v) {
-  if (!v) return '';
-  if (Object.prototype.toString.call(v) === '[object Date]') {
-    var d = ('0' + v.getDate()).slice(-2);
-    var m = ('0' + (v.getMonth() + 1)).slice(-2);
-    return d + '/' + m + '/' + v.getFullYear();
-  }
-  return String(v);
-}
-
-function diasHasta(v) {
-  if (!v || Object.prototype.toString.call(v) !== '[object Date]') return null;
-  var hoy = new Date();
-  hoy.setHours(0, 0, 0, 0);
-  var t = new Date(v.getFullYear(), v.getMonth(), v.getDate());
-  return Math.round((t - hoy) / 86400000);
-}
-
-function escapar(s) {
-  return String(s)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
+  window.addEventListener('beforeunload', detenerCamara);
+  iniciar();
+</script>
+</body>
+</html>
