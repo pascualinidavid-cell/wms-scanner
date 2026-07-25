@@ -57,6 +57,7 @@
   // Al terminar de escanear, se vuelve a esa URL agregando &barcode=<lo leído>
   var params = new URLSearchParams(window.location.search);
   var volver = params.get('volver') || '';
+  var autoVolver = params.get('auto') === '1';   // si la app lo pide, volvemos solos al detectar
   document.getElementById('btnCancelar').href = volver || '#';
 
   window.onerror = function (msg, url, line) {
@@ -153,6 +154,18 @@
             valorDetectado = codigos[0].rawValue;
             var formatoLeido = codigos[0].format || '';
             detenerCamara();
+
+            if (autoVolver && volver) {
+              // Modo automático: volvemos solos, sin pedir confirmación
+              document.getElementById('video').style.display = 'none';
+              var ma = document.getElementById('msgResultado');
+              ma.className = 'msg ok';
+              ma.style.display = 'block';
+              ma.textContent = 'Código detectado: ' + valorDetectado + ' — volviendo...';
+              volverConCodigo();
+              return;
+            }
+
             document.getElementById('video').style.display = 'none';
             var m = document.getElementById('msgResultado');
             m.className = 'msg ok';
