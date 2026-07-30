@@ -105,13 +105,13 @@
       var g = ctx.createGain();
       o.connect(g);
       g.connect(ctx.destination);
-      o.type = 'sine';
-      o.frequency.setValueAtTime(1200, ctx.currentTime);
-      o.frequency.exponentialRampToValueAtTime(600, ctx.currentTime + 0.12);
-      g.gain.setValueAtTime(0.15, ctx.currentTime);
-      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.15);
+      o.type = 'square';
+      o.frequency.setValueAtTime(1500, ctx.currentTime);
+      o.frequency.exponentialRampToValueAtTime(800, ctx.currentTime + 0.2);
+      g.gain.setValueAtTime(1.0, ctx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
       o.start(ctx.currentTime);
-      o.stop(ctx.currentTime + 0.15);
+      o.stop(ctx.currentTime + 0.25);
     } catch(e) {}
   }
 
